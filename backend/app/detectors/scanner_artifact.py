@@ -131,8 +131,8 @@ class ScannerArtifactDetector(BaseDetector):
             return []
 
         candidates = []
-        for line in lines:
-            x1, y1, x2, y2 = line[0]
+        # OpenCV 4 returns shape (N, 1, 4), OpenCV 5 returns (N, 4).
+        for x1, y1, x2, y2 in lines.reshape(-1, 4):
             candidates.append(LineCandidate(x1, y1, x2, y2, h, w))
         return candidates
 
