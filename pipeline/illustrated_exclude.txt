@@ -1,0 +1,37 @@
+# Base pages that show a real object, so they must not be used as clean pages.
+# <book> <page> or <book> <first>-<last>, 0-based. Reviewed by eye.
+
+# library pockets, date slips, bookplates held down by clips
+acalendarlancas00offigoog 207
+acenturyfrenchp00ecclgoog 2
+acenturyfrenchp00ecclgoog 423
+aguidetorussian00olgigoog 2
+americanessays00emergoog 2
+americanessays00emergoog 283
+americanessays01emergoog 2
+americanliterat00simogoog 2-3
+americanliterat00simogoog 486-487
+anthologymagazi02braigoog 2
+in.gov.ignca.13569 321
+stevensonvirginibus 1
+TheGreatMoonHoaxOf18351859 87
+wisdomofsolomon00greg 270
+cu31924029296170 0
+illustratedhisto00armo 1
+backgro00beau 422
+
+# scanner operator's fingers
+americanliterat00simogoog 434
+anthologymagazi02braigoog 4
+anthologymagazi02braigoog 66
+astudyprosefict00perrgoog 0-9999
+
+# colour target lying next to the page
+ahistoryenglish02seccgoog 0-9999
+advanceenglishn00phelgoog 1-3
+britishpoets14chilgoog 1
+britishpoets14chilgoog 480
+
+# loose inserts (cards, envelopes, order forms) scanned on their own
+bettergardens00brecn 166-168
+seedannual00fotta 182-189
