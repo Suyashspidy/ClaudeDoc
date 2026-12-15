@@ -4,7 +4,9 @@ cutouts onto real scanned base pages to synthesize the BAD class in correct scan
 modality, and emit a balanced, leakage-safe train/val/test image dataset.
 
   good = clean scanned base page (no object)
-  bad  = same modality base page + one real object composited over the text
+  bad  = same modality base page + one real object composited over the page
+Both classes draw from the same base pages: text pages plus the illustrated pages from
+build_illustrated_pages.py, so a printed picture alone never predicts `bad`.
          (random scale/rotation/position, soft drop-shadow, feathered edges)
 
 Leakage control: base pages AND object cutouts are partitioned into disjoint
@@ -19,6 +21,7 @@ Usage:
   python step2_composite.py                # full generation
 """
 import argparse
+import colorsys
 import hashlib
 import os
 import random
@@ -34,7 +37,10 @@ ROOT = Path(r"D:\E\Data Science Projects\ClaudeDoc\Data")
 BASE_SRC = ROOT / "_base_src"
 OBJ_DIR = ROOT / "_objects" / "cutouts"
 PAGE_CACHE = ROOT / "_base_pages"
+ILLUS_SRC = ROOT / "_illus_src"        # illustrated publications
+ILLUS_CACHE = ROOT / "_illus_pages"    # built by build_illustrated_pages.py
 DATASET = ROOT / "_dataset"
+EXCLUDE = Path(__file__).with_name("illustrated_exclude.txt")
 
 TARGET_LONG = 1100           # longer side of cached base page (px)
 INK_MIN, INK_MAX = 0.02, 0.35  # keep pages whose dark-pixel fraction is in this band
@@ -44,11 +50,17 @@ SPLITS = {"train": 0.70, "val": 0.15, "test": 0.15}
 SEED = 1234
 
 # object placement / realism
-SCALE_RANGE = (0.30, 0.80)   # object long side as fraction of page long side
+SCALE_RANGE = (0.30, 1.00)   # object long side as fraction of page long side
 ROT_RANGE = (-25, 25)
+P_STRAIGHT = 0.5             # nearly aligned with the page, like a sheet or a bookmark
 SHADOW_OFFSET = (6, 10)
 SHADOW_BLUR = 9
 SHADOW_OPACITY = (0.30, 0.55)
+
+# colour balance, applied equally to both classes (see vary_colour)
+P_PRINTED_COLOUR = 0.40      # add printed colour: links, headings, rules, logos, stamps
+P_PAPER_TINT = 0.15
+P_GREY = 0.25                # whole image greyscale, object included
 
 
 # ---------------------------------------------------------------- page cache
@@ -106,9 +118,32 @@ def book_of(page_path: Path) -> str:
     return page_path.name.split("__p")[0]
 
 
+def load_excluded() -> set[tuple[str, int]]:
+    """Pages showing a real object. Lines are '<book> <page>' or '<book> <first>-<last>' (0-based); # starts a comment."""
+    out = set()
+    if EXCLUDE.exists():
+        for line in EXCLUDE.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            book, pages = line.rsplit(None, 1)
+            first, _, last = pages.partition("-")
+            out |= {(book, p) for p in range(int(first), int(last or first) + 1)}
+    return out
+
+
 def build_pools():
     pages = defaultdict(list)
-    for p in build_page_cache():
+    illustrated = sorted(ILLUS_CACHE.glob("*.jpg"))
+    if not illustrated:
+        raise SystemExit(f"{ILLUS_CACHE} is empty: run build_illustrated_pages.py first "
+                         "(a text-only good class makes the model flag printed pictures)")
+    # a page can be in both caches (text page with a figure): keep it once
+    by_name = {p.name: p for p in build_page_cache() + illustrated}
+    excluded = load_excluded()
+    for name, p in sorted(by_name.items()):
+        if (book_of(p), int(name.split("__p")[1][:4])) in excluded:
+            continue
         # Split by BOOK, not by page: every page of a book lands in the same split,
         # so val/test books are never seen in training. This is the honest eval that
         # the old page-level split lacked (which let the model memorise books).
@@ -123,6 +158,73 @@ def build_pools():
     return pages, objs
 
 
+# ---------------------------------------------------------------- colour balance
+def ink_colour(rng: random.Random) -> tuple[int, int, int]:
+    r, g, b = colorsys.hsv_to_rgb(rng.random(), rng.uniform(0.5, 1.0), rng.uniform(0.35, 1.0))
+    return int(r * 255), int(g * 255), int(b * 255)
+
+
+def vary_colour(page: Image.Image, rng: random.Random) -> Image.Image:
+    """Randomly add printed colour and paper tint to a base page.
+
+    Most scanned book pages are pure grey while the objects are coloured, so a model
+    can score well by flagging any colour at all: two blue hyperlinks were enough.
+    Both classes go through this function, so colour alone predicts nothing."""
+    page = page.convert("RGB")
+    W, H = page.size
+    if rng.random() < P_PAPER_TINT:
+        tint = [rng.uniform(0.80, 1.0) for _ in range(3)]
+        page = Image.merge("RGB", [c.point(lambda v, t=t: int(v * t))
+                                   for c, t in zip(page.split(), tint)])
+    if rng.random() >= P_PRINTED_COLOUR:
+        return page
+    d = ImageDraw.Draw(page)
+    for _ in range(rng.randint(1, 4)):
+        kind = rng.choice(["link", "link", "ink", "ink", "rule", "logo", "stamp"])
+        col = ink_colour(rng)
+        x, y = rng.uniform(0.06, 0.80) * W, rng.uniform(0.03, 0.95) * H
+        if kind == "link":
+            col = rng.choice([(0, 0, 255), (5, 99, 193), col])
+            size = rng.randint(9, 22)
+            font = ImageFont.load_default(size)
+            for line in range(rng.randint(1, 3)):
+                text = "".join(rng.choices("abcdefghilmnoprstuw./", k=rng.randint(6, 28)))
+                box = (x, y + line * size * 1.3)
+                d.text(box, text, fill=col, font=font)
+                if rng.random() < 0.6:
+                    bx = d.textbbox(box, text, font=font)
+                    d.line((bx[0], bx[3] + 1, bx[2], bx[3] + 1), fill=col)
+        elif kind == "ink":  # recolour the existing print in a band: heading, caption, text
+            x1 = min(W, int(x + rng.uniform(0.1, 0.9) * W))
+            y1 = min(H, int(y + rng.uniform(0.015, 0.15) * H))
+            box = (int(x), int(y), x1, y1)
+            region = page.crop(box)
+            mask = region.convert("L").point(lambda v: max(0, min(255, (150 - v) * 4)))
+            page.paste(col, box, mask)  # dark print only, never the paper
+        elif kind == "rule":
+            d.rectangle((x, y, x + rng.uniform(0.1, 0.8) * W, y + rng.randint(1, 8)), fill=col)
+        elif kind == "logo":
+            s = rng.uniform(0.03, 0.14) * W
+            spot = np.asarray(page.crop((int(x), int(y), int(x + s), int(y + 1.2 * s))).convert("L"))
+            if (spot < 128).mean() > 0.005:
+                continue  # a printed logo never covers text; that would look like an object
+            shape = rng.choice([d.ellipse, d.rectangle])
+            shape((x, y, x + s, y + s * rng.uniform(0.6, 1.2)), fill=col)
+            d.text((x + s * 0.2, y + s * 0.15), rng.choice("ABCDEGKMPRSTW"),
+                   fill=rng.choice([(255, 255, 255), ink_colour(rng)]),
+                   font=ImageFont.load_default(max(8, int(s * 0.6))))
+        else:
+            s = rng.uniform(0.06, 0.18) * W
+            for k in (0, 0.12):
+                d.ellipse((x + k * s, y + k * s, x + s - k * s, y + s - k * s), outline=col, width=2)
+    return page
+
+
+def maybe_grey(img: Image.Image, rng: random.Random) -> Image.Image:
+    """Greyscale scanners exist: an object must also be recognisable without colour."""
+    return img.convert("L").convert("RGB") if rng.random() < P_GREY else img
+
+
 # ---------------------------------------------------------------- compositing
 def composite(page: Image.Image, obj_path: Path, rng: random.Random) -> Image.Image:
     page = page.convert("RGBA")
@@ -134,7 +236,9 @@ def composite(page: Image.Image, obj_path: Path, rng: random.Random) -> Image.Im
     s = long_target / max(obj.size)
     obj = obj.resize((max(1, int(obj.width * s)), max(1, int(obj.height * s))), Image.LANCZOS)
     # rotate (expand canvas)
-    obj = obj.rotate(rng.uniform(*ROT_RANGE), expand=True, resample=Image.BICUBIC)
+    angle = rng.gauss(0, 2.5) if rng.random() < P_STRAIGHT else rng.uniform(*ROT_RANGE)
+    angle += rng.choice([0, 0, 0, 90, 180, 270])
+    obj = obj.rotate(angle, expand=True, resample=Image.BICUBIC)
     # feather alpha to soften the cut edge
     r, g, b, a = obj.split()
     a = a.filter(ImageFilter.GaussianBlur(1.0))
@@ -181,7 +285,7 @@ def preview(pages, objs, n=24):
         page = Image.open(rng.choice(all_pages))
         cat = rng.choice(cats)
         pool = [f for s in objs for f in objs[s][cat]]
-        comp = composite(page, rng.choice(pool), rng)
+        comp = maybe_grey(composite(vary_colour(page, rng), rng.choice(pool), rng), rng)
         comp.thumbnail((300, 460))
         cells.append((cat, comp))
     cols = 6
@@ -209,15 +313,17 @@ def preview(pages, objs, n=24):
 # Worker functions live at module level so they are picklable for the process pool
 # (Windows uses 'spawn', which re-imports this module in each worker).
 def _save_good(task) -> None:
-    split, i, page_path = task
+    split, i, page_path, seed = task
+    rng = random.Random(seed)
     out = DATASET / split / "good" / f"{split}_good_{i:05d}.jpg"
-    Image.open(page_path).convert("RGB").save(out, quality=88)
+    maybe_grey(vary_colour(Image.open(page_path), rng), rng).save(out, quality=88)
 
 
 def _save_bad(task) -> None:
     split, i, page_path, obj_path, seed = task
     rng = random.Random(seed)  # per-task RNG -> deterministic and pool-safe
-    comp = composite(Image.open(page_path), Path(obj_path), rng)
+    page = vary_colour(Image.open(page_path), rng)
+    comp = maybe_grey(composite(page, Path(obj_path), rng), rng)
     cat = Path(obj_path).parent.name
     out = DATASET / split / "bad" / f"{split}_bad_{i:05d}_{cat}.jpg"
     comp.save(out, quality=88)
@@ -240,7 +346,7 @@ def generate(pages, objs, workers=None):
         (DATASET / split / "good").mkdir(parents=True, exist_ok=True)
         (DATASET / split / "bad").mkdir(parents=True, exist_ok=True)
 
-        good_tasks = [(split, i, str(p)) for i, p in enumerate(sp_pages)]
+        good_tasks = [(split, i, str(p), rng.randrange(2**31)) for i, p in enumerate(sp_pages)]
         bad_tasks = []
         for i in range(len(sp_pages)):
             cat = rng.choice(sp_cats)

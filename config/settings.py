@@ -55,10 +55,9 @@ class Settings(BaseSettings):
     foreign_object_critical_coverage: float = 0.05   # > 5% = critical
     foreign_object_warning_coverage: float = 0.01    # 1-5% = warning
     # Fine-tuned EfficientNetV2-S classifier (pipeline/fo_classifier_effv2s.pt).
-    # ENABLED (2026-06-20): retrained on 58 diverse scanned books with a BOOK-level
-    # train/val/test split, fixing the earlier overfit. Generalizes to unseen books
-    # (held-out-book test recall 0.993 / prec 0.999; unseen clean book went from
-    # 508/509 false-flags to 1). Threshold bumped to 0.70 in the checkpoint. See memory.
+    # Trained on scanned books plus illustrated publications, split by BOOK. Printed
+    # colour and pictures appear equally in both classes, so they are not flagged by
+    # themselves (2026-12-14). The decision threshold (0.70) is stored in the checkpoint.
     enable_foreign_object_classifier: bool = True
     fo_classifier_path: str = ""                     # blank = use pipeline/ checkpoint
 
@@ -78,6 +77,7 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
+        extra = "ignore"  # .env may hold keys this app does not use
 
 
 settings = Settings()

@@ -15,6 +15,7 @@ class and tune the decision threshold to favor catching defects.
 
 Runs on the local RTX 5080 (CUDA).
 """
+import argparse
 import time
 from pathlib import Path
 
@@ -46,7 +47,8 @@ train_tf = transforms.Compose([
     transforms.Resize((IMG, IMG)),
     transforms.RandomHorizontalFlip(),
     transforms.RandomAffine(degrees=8, translate=(0.04, 0.04), scale=(0.92, 1.08)),
-    transforms.ColorJitter(0.15, 0.15, 0.10),
+    transforms.ColorJitter(0.15, 0.15, 0.4, 0.05),
+    transforms.RandomGrayscale(0.1),
     transforms.ToTensor(),
     transforms.Normalize(MEAN, STD),
 ])
@@ -59,8 +61,8 @@ eval_tf = transforms.Compose([
 
 def loader(split, tf, shuffle):
     ds = datasets.ImageFolder(DATA / split, transform=tf)
-    return ds, DataLoader(ds, batch_size=BATCH, shuffle=shuffle, num_workers=4,
-                          pin_memory=True, persistent_workers=True)
+    return ds, DataLoader(ds, batch_size=BATCH, shuffle=shuffle, num_workers=2,
+                          pin_memory=True, persistent_workers=shuffle)
 
 
 @torch.no_grad()
@@ -99,6 +101,10 @@ def pick_threshold(p_bad, y_true, target_recall):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=CKPT,
+                    help="checkpoint to write (default: the live model)")
+    args = ap.parse_args()
     print(f"device={device}")
     train_ds, train_dl = loader("train", train_tf, True)
     val_ds, val_dl = loader("val", eval_tf, False)
@@ -137,6 +143,11 @@ def main():
         if val_acc > best_val_acc:
             best_val_acc = val_acc
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            # keep the best epoch on disk so an interrupted run is not lost; the
+            # threshold is a placeholder until it is tuned below
+            torch.save({"state_dict": best_state, "threshold": 0.5,
+                        "classes": train_ds.classes, "img": IMG,
+                        "arch": "efficientnet_v2_s"}, args.out.with_suffix(".best.pt"))
 
     model.load_state_dict(best_state)
 
@@ -155,7 +166,7 @@ def main():
     # real phone-photo holdout (all bad) -> fraction caught at threshold
     if HOLDOUT_BAD.exists():
         hold_ds = datasets.ImageFolder(HOLDOUT_BAD.parent, transform=eval_tf)
-        hold_dl = DataLoader(hold_ds, batch_size=BATCH, num_workers=4)
+        hold_dl = DataLoader(hold_ds, batch_size=BATCH, num_workers=2)
         ph, yh = predict_probs(model, hold_dl)
         bad_idx = hold_ds.classes.index("bad")
         mask = yh == bad_idx
@@ -165,8 +176,8 @@ def main():
 
     torch.save({"state_dict": model.state_dict(), "threshold": float(thr),
                 "classes": train_ds.classes, "img": IMG,
-                "arch": "efficientnet_v2_s"}, CKPT)
-    print(f"\nsaved -> {CKPT}")
+                "arch": "efficientnet_v2_s"}, args.out)
+    print(f"\nsaved -> {args.out}")
 
 
 if __name__ == "__main__":
