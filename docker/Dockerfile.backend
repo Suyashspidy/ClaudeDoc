@@ -1,36 +1,46 @@
-# ── AMD ROCm base image for GPU acceleration ──────────────────────────────────
-FROM rocm/pytorch:rocm7.0_ubuntu22.04_py3.10_pytorch_2.6.0
+# Default: AMD ROCm image for GPU hosts. Its torch version matches requirements.txt.
+# For a CPU-only build: --build-arg BASE_IMAGE=python:3.10-slim
+ARG BASE_IMAGE=rocm/pytorch:rocm7.0.2_ubuntu22.04_py3.10_pytorch_release_2.9.1
+FROM ${BASE_IMAGE}
 
 WORKDIR /app
 
 # System dependencies for OpenCV and Tesseract
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgl1-mesa-glx \
+    libgl1 \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
-    libxrender-dev \
+    libxrender1 \
     tesseract-ocr \
     tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
-# Python dependencies (ROCm PyTorch already installed in base image)
+# If the base image ships torch (ROCm), keep it: the PyPI wheels are CUDA builds.
+# Otherwise install the pinned versions from the CPU index.
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt \
-    --extra-index-url https://download.pytorch.org/whl/rocm7.0
+    if python -c "import torch, torchvision" 2>/dev/null; then \
+        grep -vE '^torch(vision)?==' requirements.txt > /tmp/requirements.txt; \
+    else \
+        cp requirements.txt /tmp/requirements.txt; \
+    fi && \
+    pip install --no-cache-dir -r /tmp/requirements.txt \
+        --extra-index-url https://download.pytorch.org/whl/cpu
 
-# Application code
+# Application code and the foreign-object model.
+# .env is not copied: pass it at runtime (docker-compose env_file) to keep secrets out of the image.
 COPY backend/ ./backend/
 COPY config/ ./config/
-COPY .env .env
+COPY pipeline/fo_classifier_effv2s.pt ./pipeline/fo_classifier_effv2s.pt
 
 # Create storage directories
 RUN mkdir -p uploads reports cache
 
-ENV PYTHONPATH=/app
+# The code imports both `app.*` (under backend/) and `config.*` (repo root).
+ENV PYTHONPATH=/app/backend:/app
 # MI300X (gfx942/CDNA3) is natively supported in ROCm 6.0+ — no GFX override needed
 
 EXPOSE 8000
 
-CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
