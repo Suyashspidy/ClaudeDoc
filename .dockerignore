@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.env.*
+.venv
+venv
+**/__pycache__
+**/*.pyc
+Data
+Test
+uploads
+reports
+cache
+sample_docs/*.pdf
