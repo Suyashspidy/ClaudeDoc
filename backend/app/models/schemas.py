@@ -76,6 +76,10 @@ class QAReport(BaseModel):
     ai_narrative: Optional[str] = None
 
 
+class DeleteBlankPagesRequest(BaseModel):
+    pages: List[int] = Field(min_length=1, description="1-based page numbers to leave out of the new PDF")
+
+
 class UploadResponse(BaseModel):
     job_id: str
     filename: str

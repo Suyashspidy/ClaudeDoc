@@ -6,9 +6,10 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
-from app.models.schemas import JobStatus, StatusResponse, UploadResponse
+from app.models.schemas import DeleteBlankPagesRequest, IssueType, JobStatus, StatusResponse, UploadResponse
+from app.services.pdf_processor import PDFProcessor
 from app.worker import process_document
 from config.settings import settings
 
@@ -94,6 +95,45 @@ async def get_annotated_page(job_id: str, page_num: int) -> FileResponse:
     if not thumb_path.exists():
         raise HTTPException(status_code=404, detail=f"Annotated page {page_num} not found.")
     return FileResponse(str(thumb_path), media_type="image/jpeg")
+
+
+def _uploaded_pdf(job_id: uuid.UUID) -> Path:
+    path = settings.upload_dir / f"{job_id}.pdf"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="No uploaded PDF for this job.")
+    return path
+
+
+# Plain `def` endpoints: FastAPI runs them in a thread, so PDF work does not block the server.
+@router.get("/document/{job_id}/page/{page_num}", summary="Get a small preview of an uploaded page")
+def preview_page(job_id: uuid.UUID, page_num: int) -> Response:
+    try:
+        jpeg = PDFProcessor.render_preview(_uploaded_pdf(job_id), page_num)
+    except IndexError:
+        raise HTTPException(status_code=404, detail=f"Page {page_num} not found.")
+    return Response(jpeg, media_type="image/jpeg")
+
+
+@router.post("/document/{job_id}/delete-blank-pages", summary="Get a copy of the PDF without chosen blank pages")
+def delete_blank_pages(job_id: uuid.UUID, request: DeleteBlankPagesRequest) -> Response:
+    """The uploaded file is kept unchanged. Only pages the report marked blank can be deleted."""
+    pdf_path = _uploaded_pdf(job_id)
+    report_path = settings.report_dir / str(job_id) / "report.json"
+    if not report_path.exists():
+        raise HTTPException(status_code=404, detail="Report not found. Job may still be processing.")
+    report = json.loads(report_path.read_text())
+    blank = {p["page_number"] for p in report["pages"]
+             if any(i["type"] == IssueType.blank.value for i in p["issues"])}
+    not_blank = sorted(set(request.pages) - blank)
+    if not_blank:
+        raise HTTPException(status_code=400, detail=f"Not marked blank, so not deleted: {not_blank}")
+    if len(set(request.pages)) >= report["total_pages"]:
+        raise HTTPException(status_code=400, detail="Every page is blank; a PDF needs at least one page.")
+    return Response(
+        PDFProcessor.without_pages(pdf_path, request.pages),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{job_id}_without_blanks.pdf"'},
+    )
 
 
 @router.delete("/job/{job_id}", summary="Delete a job and its files")

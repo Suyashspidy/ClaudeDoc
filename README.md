@@ -26,9 +26,9 @@ detection pipeline and returns a JSON report containing:
 | Module | Status | What it finds |
 |---|---|---|
 | **Missing Pages** | ✅ Active | Gaps in printed page-number sequences (via the PDF text layer) and metadata page-count mismatches |
-| **Blank Pages** | ✅ Active | Near-empty pages, detected by pixel density + intensity standard deviation |
-| **Skew / Rotation** | ✅ Active | Pages scanned at an angle, with the estimated rotation in degrees |
-| **Folded Corners** | ✅ Active | Triangular corner folds, via OpenCV contour analysis |
+| **Blank Pages** | ✅ Active | Pages with no character-sized mark. You can keep them or download a copy of the PDF without them |
+| **Skew / Rotation** | ✅ Active | Pages tilted up to 20°, with the angle in degrees, from how well the text rows line up |
+| **Folded Corners** | ✅ Active | A straight diagonal crease that cuts off a page corner |
 | **Foreign Objects** | 🚧 In development | Cards, IDs, receipts, slips, and other papers scanned *over* the page and hiding text. A custom detector is being trained — see [Roadmap](#roadmap). |
 | **Scanner Artifacts** | ⏸️ Disabled | Dirty-scanner streak lines. Present in the codebase but not wired into the pipeline (too many false positives on text). |
 
@@ -177,7 +177,7 @@ variables in `.env`. The most relevant ones:
 | `USE_GPU` | `true` | Enable AMD ROCm GPU acceleration (for future GPU detectors) |
 | `ROCM_VISIBLE_DEVICES` | `0` | Which ROCm device to use |
 | `MAX_UPLOAD_SIZE_MB` | `200` | Maximum upload size |
-| `BLANK_PAGE_PIXEL_DENSITY_THRESHOLD` | `0.02` | Dark-pixel fraction below which a page is blank |
+| `BLANK_PAGE_MIN_MARK_PX` | `10` | Smallest mark that counts as content, on a page scaled to 1400 px |
 | `SKEW_THRESHOLD_DEGREES` | `2.0` | Minimum skew angle to flag |
 
 ---
@@ -193,6 +193,8 @@ Base path: `/api/v1`
 | `GET` | `/report/{job_id}` | Full JSON QA report |
 | `GET` | `/report/{job_id}/pdf` | Download a PDF report (if generated) |
 | `GET` | `/report/{job_id}/page/{page_num}` | Annotated page thumbnail |
+| `GET` | `/document/{job_id}/page/{page_num}` | Small preview of an uploaded PDF page |
+| `POST` | `/document/{job_id}/delete-blank-pages` | Copy of the PDF without the chosen blank pages: `{"pages": [4, 11]}`. The upload is not changed |
 | `DELETE` | `/job/{job_id}` | Delete a job and its files |
 
 Interactive Swagger docs: **http://localhost:8000/docs**
@@ -214,7 +216,7 @@ Interactive Swagger docs: **http://localhost:8000/docs**
         {
           "type": "folded",
           "severity": "critical",
-          "description": "Folded corner detected at bottom-right (confidence 85%)",
+          "description": "Folded corner detected at bottom-right (15% of page width).",
           "location": "bottom-right",
           "confidence": 0.85,
           "recommended_action": "Unfold the page and rescan."
@@ -234,7 +236,19 @@ pytest backend/tests/ -v
 ```
 
 Covers blank-page, skew, folded-page, missing-page, scanner-artifact, and
-quality-scoring logic.
+quality-scoring logic, and blank-page deletion.
+
+### Golden set
+
+`pipeline/build_golden_set.py` builds about 2,300 labelled images for the blank, skew
+and fold detectors from the scanned books in `Data/` (not in the repository). Blank and
+near-blank pages are real and labelled by eye; rotations and folds are synthetic.
+
+```bash
+python pipeline/build_golden_set.py
+python pipeline/eval_golden_set.py --split dev    # tune on this
+python pipeline/eval_golden_set.py --split test   # report this
+```
 
 ---
 
@@ -244,8 +258,8 @@ quality-scoring logic.
   receipts, slips, bills, and other papers scanned *over* a page and hiding text.
   This targets enterprise scanning workflows where such objects are accidentally
   captured. Work in progress.
-- Validate the blank-page, skew, and folded-corner detectors against real defective
-  scans.
+- Check the skew and folded-corner detectors on real defective scans; the golden set
+  uses synthetic ones.
 - Re-evaluate scanner-artifact detection with a more precise, lower-false-positive
   algorithm.
 

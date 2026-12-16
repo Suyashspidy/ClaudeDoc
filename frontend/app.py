@@ -42,9 +42,88 @@ with st.sidebar:
 """)
 
 
+# ── Helper: blank pages ──────────────────────────────────────────────────────
+@st.cache_data(show_spinner=False)
+def _page_preview(job_id: str, page: int) -> bytes | None:
+    r = requests.get(f"{API_BASE}/document/{job_id}/page/{page}", timeout=30)
+    return r.content if r.status_code == 200 else None
+
+
+def _render_blank_pages(report: dict, file_name: str) -> None:
+    """Let the user keep the blank pages or download a copy without them."""
+    blank = [p["page_number"] for p in report["pages"] if any(i["type"] == "blank" for i in p["issues"])]
+    if not blank:
+        return
+    job_id = report["job_id"]
+    st.subheader(f"Blank Pages ({len(blank)})")
+    if not file_name.lower().endswith(".pdf"):
+        st.info("This image appears blank.")
+        return
+
+    choice = st.radio(
+        "What should happen to the blank pages?",
+        ["Keep all blank pages", "Delete blank pages"],
+        key=f"blank_choice_{job_id}",
+        horizontal=True,
+    )
+    if choice == "Keep all blank pages":
+        st.caption("Nothing is changed. Blank pages: " + ", ".join(map(str, blank)))
+        return
+
+    st.caption("Untick any page you want to keep. Your uploaded file is not changed; you get a new PDF.")
+    per_view = 24
+    first = 0
+    if len(blank) > per_view:
+        views = list(range(0, len(blank), per_view))
+        first = st.selectbox(
+            "Show", views, key=f"blank_view_{job_id}",
+            format_func=lambda i: f"Blank pages {i + 1} to {min(i + per_view, len(blank))} of {len(blank)}",
+        )
+    keep = st.session_state.setdefault(f"blank_keep_{job_id}", set())
+    for start in range(first, min(first + per_view, len(blank)), 6):
+        for col, page in zip(st.columns(6), blank[start:min(start + 6, first + per_view)]):
+            with col.container(border=True):
+                image = _page_preview(job_id, page)
+                if image:
+                    st.image(image, width="stretch")
+                if st.checkbox(f"Delete page {page}", value=page not in keep, key=f"blank_{job_id}_{page}"):
+                    keep.discard(page)
+                else:
+                    keep.add(page)
+
+    selected = [p for p in blank if p not in keep]
+    if not selected:
+        st.info("No pages selected, so there is nothing to delete.")
+        return
+    if len(selected) == report["total_pages"]:
+        st.warning("Every page is blank. Keep at least one page.")
+        return
+
+    result_key = f"blank_result_{job_id}"
+    if st.button(f"Delete {len(selected)} blank page(s)", type="primary"):
+        with st.spinner("Creating the new PDF…"):
+            r = requests.post(f"{API_BASE}/document/{job_id}/delete-blank-pages", json={"pages": selected}, timeout=300)
+        if r.status_code == 200:
+            st.session_state[result_key] = (selected, r.content)
+        else:
+            st.error(f"Could not delete the pages: {r.text}")
+    done, pdf = st.session_state.get(result_key, (None, None))
+    if done == selected:  # hide an old result once the selection changes
+        st.success(f"Deleted {len(done)} of {report['total_pages']} pages. "
+                   "Page numbers in this report still refer to the original file.")
+        st.download_button(
+            "Download PDF without blank pages", data=pdf,
+            file_name=f"{os.path.splitext(file_name)[0]}_no_blanks.pdf", mime="application/pdf",
+        )
+
+
 # ── Helper: render report ────────────────────────────────────────────────────
-def _render_report(report: dict) -> None:
-    pages_with_issues = [p for p in report["pages"] if p["issues"]]
+def _render_report(report: dict, file_name: str) -> None:
+    # Blank pages have their own section, so they are not listed as pages to rescan.
+    pages_with_issues = [
+        {**p, "issues": issues} for p in report["pages"]
+        if (issues := [i for i in p["issues"] if i["type"] != "blank"])
+    ]
     total = report["total_pages"]
     problem_count = len(pages_with_issues)
 
@@ -58,8 +137,10 @@ def _render_report(report: dict) -> None:
     col3.metric("Critical Issues", report["issues_summary"]["critical"])
     col4.metric("Warnings", report["issues_summary"]["warnings"])
 
+    _render_blank_pages(report, file_name)
+
     if problem_count == 0:
-        st.success("No issues found. This scan is clean and ready to send to your client.")
+        st.success("No pages need rescanning.")
         return
 
     # ── Rescan table ──
@@ -68,9 +149,8 @@ def _render_report(report: dict) -> None:
 
     SEVERITY_COLOR = {"critical": "🔴", "warning": "🟡", "info": "🔵"}
     ISSUE_LABEL = {
-        "missing_page":     "MISSING PAGE",
-        "blank_page":       "BLANK PAGE",
-        "folded_page":      "FOLDED CORNER",
+        "missing":          "MISSING PAGE",
+        "folded":           "FOLDED CORNER",
         "scanner_artifact": "SCANNER ARTIFACT",
         "foreign_object":   "FOREIGN OBJECT",
         "skew":             "SKEWED / ROTATED",
@@ -178,4 +258,9 @@ if uploaded_file is not None:
             st.error("Could not load report.")
             st.stop()
 
-        _render_report(rr.json())
+        # Kept in the session: every click reruns this script, and the report must survive it.
+        st.session_state["result"] = (uploaded_file.file_id, uploaded_file.name, rr.json())
+
+    file_id, file_name, report = st.session_state.get("result", (None, None, None))
+    if file_id == uploaded_file.file_id:
+        _render_report(report, file_name)

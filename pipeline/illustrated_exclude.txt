@@ -35,3 +35,15 @@ britishpoets14chilgoog 480
 # loose inserts (cards, envelopes, order forms) scanned on their own
 bettergardens00brecn 166-168
 seedannual00fotta 182-189
+
+# added with the 2026-12-15 genres: library clips, operator's hand, loose slips, bookplate
+ageneralcatalog04firgoog 2
+ageneralcatalog04firgoog 493
+annalsmedicalhi00packgoog 3
+annalsmedicalhi00packgoog 426
+bailysmagazines26unkngoog 2
+bailysmagazines26unkngoog 8
+bailysmagazines26unkngoog 473
+catalogueeveryt00henda 204-205
+P001419 1
+P002940 278

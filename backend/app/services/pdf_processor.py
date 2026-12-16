@@ -2,7 +2,7 @@
 from __future__ import annotations
 import logging
 from pathlib import Path
-from typing import Dict, Iterator, Tuple
+from typing import Dict, Iterable, Iterator, Tuple
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,25 @@ class PDFProcessor:
         count = doc.page_count
         doc.close()
         return count
+
+    @staticmethod
+    def render_preview(pdf_path: Path, page_number: int, width: int = 400) -> bytes:
+        """Return one page (1-based) as a small JPEG."""
+        import fitz
+        with fitz.open(str(pdf_path)) as doc:
+            if not 1 <= page_number <= doc.page_count:
+                raise IndexError(page_number)
+            page = doc[page_number - 1]
+            zoom = width / page.rect.width
+            return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("jpeg")
+
+    @staticmethod
+    def without_pages(pdf_path: Path, page_numbers: Iterable[int]) -> bytes:
+        """Return a copy of the PDF without the given 1-based pages. The source file is not changed."""
+        import fitz
+        with fitz.open(str(pdf_path)) as doc:
+            doc.delete_pages([p - 1 for p in sorted(set(page_numbers))])
+            return doc.tobytes(garbage=3, deflate=True)
 
 
 class ImageProcessor:
