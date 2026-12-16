@@ -33,12 +33,15 @@ class Settings(BaseSettings):
     rocm_visible_devices: str = "0"
 
     # ---- Blank Page Detection ----
-    blank_page_pixel_density_threshold: float = 0.02  # < 2% dark pixels = blank
-    blank_page_std_threshold: float = 10.0            # std dev of pixel intensities
+    # Tuned on the dev split of the golden set (pipeline/eval_golden_set.py)
+    blank_page_min_contrast: int = 15        # a mark differs from the paper by more than this
+    blank_page_min_mark_px: int = 10         # smallest mark that counts, on a 1400 px page
+    blank_page_dark_cover_level: int = 110   # darker pages are covers, never blank
 
     # ---- Skew Detection ----
     skew_threshold_degrees: float = 2.0
-    skew_max_angle_degrees: float = 45.0
+    skew_max_angle_degrees: float = 20.0     # search range
+    skew_min_sharpness: float = 1.8          # how clearly text rows must line up
 
     # ---- Scanner Artifact Detection ----
     artifact_line_span_ratio: float = 0.80        # must span >80% of dimension
@@ -62,9 +65,10 @@ class Settings(BaseSettings):
     fo_classifier_path: str = ""                     # blank = use pipeline/ checkpoint
 
     # ---- Folded Page Detection ----
-    fold_triangle_area_min: int = 500               # min px² for fold triangle
-    fold_corner_search_ratio: float = 0.15          # search in outer 15% of corners
-    fold_deviation_threshold: int = 50              # min |intensity - page_bg| for a fold pixel
+    fold_min_leg_ratio: float = 0.05         # fold size along an edge, fraction of the short side
+    fold_max_leg_ratio: float = 0.30
+    fold_min_contrast: int = 12              # brightness change across the crease
+    fold_min_support: float = 0.96           # fraction of the crease that must be visible
 
     # ---- Missing Page Detection ----
     page_number_confidence_threshold: float = 0.6

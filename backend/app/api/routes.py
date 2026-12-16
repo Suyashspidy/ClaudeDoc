@@ -1,14 +1,19 @@
 """FastAPI route definitions for the ClaudeDoc QA API."""
 from __future__ import annotations
 import json
+import os
 import shutil
+import tempfile
 import uuid
 from pathlib import Path
 
+import fitz
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.background import BackgroundTask
 
-from app.models.schemas import JobStatus, StatusResponse, UploadResponse
+from app.models.schemas import DeleteBlankPagesRequest, IssueType, JobStatus, StatusResponse, UploadResponse
+from app.services.pdf_processor import PDFProcessor
 from app.worker import process_document
 from config.settings import settings
 
@@ -74,10 +79,7 @@ async def get_status(job_id: str) -> StatusResponse:
 
 @router.get("/report/{job_id}", summary="Get the full JSON QA report")
 async def get_report(job_id: str) -> JSONResponse:
-    report_path = settings.report_dir / job_id / "report.json"
-    if not report_path.exists():
-        raise HTTPException(status_code=404, detail="Report not found. Job may still be processing.")
-    return JSONResponse(content=json.loads(report_path.read_text()))
+    return JSONResponse(content=_read_report(job_id))
 
 
 @router.get("/report/{job_id}/pdf", summary="Download the PDF QA report")
@@ -94,6 +96,64 @@ async def get_annotated_page(job_id: str, page_num: int) -> FileResponse:
     if not thumb_path.exists():
         raise HTTPException(status_code=404, detail=f"Annotated page {page_num} not found.")
     return FileResponse(str(thumb_path), media_type="image/jpeg")
+
+
+_NO_PDF = HTTPException(status_code=404, detail="No uploaded PDF for this job.")
+
+
+def _uploaded_pdf(job_id: uuid.UUID) -> Path:
+    path = settings.upload_dir / f"{job_id}.pdf"
+    if not path.exists():
+        raise _NO_PDF
+    return path
+
+
+def _read_report(job_id: object) -> dict:
+    try:
+        return json.loads((settings.report_dir / str(job_id) / "report.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        raise HTTPException(status_code=404, detail="Report not found. Job may still be processing.")
+
+
+# Plain `def` endpoints: FastAPI runs them in a thread, so PDF work does not block the server.
+@router.get("/document/{job_id}/page/{page_num}", summary="Get a small preview of an uploaded page")
+def preview_page(job_id: uuid.UUID, page_num: int) -> Response:
+    try:
+        jpeg = PDFProcessor.render_preview(_uploaded_pdf(job_id), page_num)
+    except IndexError:
+        raise HTTPException(status_code=404, detail=f"Page {page_num} not found.")
+    except fitz.FileNotFoundError:  # the job was deleted after the check
+        raise _NO_PDF
+    return Response(jpeg, media_type="image/jpeg")
+
+
+@router.post("/document/{job_id}/delete-blank-pages", summary="Get a copy of the PDF without chosen blank pages")
+def delete_blank_pages(job_id: uuid.UUID, request: DeleteBlankPagesRequest) -> FileResponse:
+    """The uploaded file is kept unchanged. Only pages the report marked blank can be deleted."""
+    pdf_path = _uploaded_pdf(job_id)
+    report = _read_report(job_id)
+    blank = {p["page_number"] for p in report["pages"]
+             if any(i["type"] == IssueType.blank.value for i in p["issues"])}
+    not_blank = sorted(set(request.pages) - blank)
+    if not_blank:
+        raise HTTPException(status_code=400, detail=f"Not marked blank, so not deleted: {not_blank}")
+    if len(set(request.pages)) >= report["total_pages"]:
+        raise HTTPException(status_code=400, detail="Every page is blank; a PDF needs at least one page.")
+    # Sent from a temporary file, so large PDFs are not held in memory.
+    fd, name = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    out = Path(name)
+    try:
+        PDFProcessor.save_without_pages(pdf_path, request.pages, out)
+    except Exception as exc:
+        out.unlink(missing_ok=True)
+        if isinstance(exc, fitz.FileNotFoundError):  # the job was deleted after the check
+            raise _NO_PDF
+        raise
+    return FileResponse(
+        out, media_type="application/pdf", filename=f"{job_id}_without_blanks.pdf",
+        background=BackgroundTask(out.unlink, missing_ok=True),
+    )
 
 
 @router.delete("/job/{job_id}", summary="Delete a job and its files")
