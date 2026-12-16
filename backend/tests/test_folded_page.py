@@ -4,6 +4,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
+import cv2
+import numpy as np
 import pytest
 
 from backend.app.detectors.folded_page import FoldedPageDetector
@@ -34,6 +36,12 @@ class TestFoldedPageDetector:
         text_page[:, :30] = 10
         text_page[:25] = 10
         assert self.detector.detect(text_page, page_number=1) == []
+
+    def test_landscape_fold_size_is_relative_to_short_side(self):
+        img = np.full((800, 1200, 3), 245, dtype=np.uint8)
+        cv2.fillPoly(img, [np.array([[0, 0], [200, 0], [0, 200]])], (60, 60, 60))
+        issues = self.detector.detect(img, page_number=1)
+        assert len(issues) == 1 and "25% of the page's short side" in issues[0].description
 
     def test_fold_location_reported(self, folded_page):
         issues = self.detector.detect(folded_page, page_number=3)

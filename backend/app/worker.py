@@ -56,7 +56,10 @@ def process_document(self, job_id: str, file_path: str) -> dict:
     try:
         report = pipeline.run(Path(file_path), progress_callback=_update_progress)
         report_path = output_dir / "report.json"
-        report_path.write_text(json.dumps(report.model_dump(), cls=_NumpyEncoder, indent=2))
+        # Written under another name first, so a reader never sees half a report.
+        partial = report_path.with_suffix(".json.part")
+        partial.write_text(json.dumps(report.model_dump(), cls=_NumpyEncoder, indent=2))
+        partial.replace(report_path)
         return {"status": "completed", "job_id": job_id}
     except Exception as exc:
         logger.exception("Job %s failed: %s", job_id, exc)

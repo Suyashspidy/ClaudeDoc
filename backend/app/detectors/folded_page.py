@@ -12,7 +12,7 @@ from config.settings import settings
 
 # cv2.flip code that moves each corner to the top-left
 CORNERS = {"top-left": None, "top-right": 1, "bottom-left": 0, "bottom-right": -1}
-WORK_WIDTH = 600
+WORK_WIDTH = 600  # the page's short side is scaled to this; fold sizes are fractions of it
 SAMPLES = 64
 
 
@@ -88,7 +88,7 @@ class FoldedPageDetector(BaseDetector):
             issues.append(PageIssue(
                 type=IssueType.folded,
                 severity=Severity.critical if max(a, b) > 0.12 * WORK_WIDTH else Severity.warning,
-                description=f"Folded corner detected at {name} ({max(a, b) / WORK_WIDTH:.0%} of page width).",
+                description=f"Folded corner detected at {name} ({max(a, b) / WORK_WIDTH:.0%} of the page's short side).",
                 location=name,
                 confidence=min(1.0, support),
                 recommended_action="Unfold the page and rescan. Content may be obscured under the fold.",

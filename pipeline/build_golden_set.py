@@ -35,6 +35,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[1]
 DATA = REPO / "Data"
 OUT = DATA / "_golden"
+STAGING = DATA / "_golden_building"  # becomes OUT only when complete
 LABELS = Path(__file__).with_name("golden_blank_labels.csv")
 DPI = 150                 # settings.report_dpi
 SEED = 2026
@@ -190,7 +191,7 @@ def make(task):
         img = add_border(img, rng)
     elif row["kind"] == "crooked_on_bed":
         img = rotate(img, row["angle"], (12,) * 3, expand=True)
-    cv2.imwrite(str(OUT / "images" / row["file"]), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    return cv2.imwrite(str(STAGING / "images" / row["file"]), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
 
 
 def plan(pool):
@@ -235,8 +236,8 @@ def main():
     ap.add_argument("--workers", type=int, default=12)
     args = ap.parse_args()
     books = [p for d in ("_base_src", "_illus_src") for p in sorted((DATA / d).glob("*.pdf"))]
-    shutil.rmtree(OUT, ignore_errors=True)
-    (OUT / "images").mkdir(parents=True)
+    shutil.rmtree(STAGING, ignore_errors=True)
+    (STAGING / "images").mkdir(parents=True)
     pool = defaultdict(list)
     with ProcessPoolExecutor(args.workers) as ex:
         for found in ex.map(candidates, books):
@@ -245,11 +246,14 @@ def main():
         print("clean base pages:", {s: len(v) for s, v in pool.items()},
               "books:", {s: len({c[1] for c in v}) for s, v in pool.items()})
         tasks = plan(pool)
-        list(ex.map(make, tasks, chunksize=4))
-    with open(OUT / "manifest.csv", "w", newline="", encoding="utf-8") as f:
+        if not all(ex.map(make, tasks, chunksize=4)):
+            raise SystemExit("some images could not be written; the old golden set is unchanged")
+    with open(STAGING / "manifest.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, FIELDS)
         w.writeheader()
         w.writerows(r for r, _ in tasks)
+    shutil.rmtree(OUT, ignore_errors=True)
+    STAGING.rename(OUT)
     for k, n in sorted(Counter((r["task"], r["split"], r["label"], r["kind"]) for r, _ in tasks).items()):
         print("  ", *k, n)
     print(f"{len(tasks)} images -> {OUT}")

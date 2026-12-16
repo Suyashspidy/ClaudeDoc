@@ -44,9 +44,18 @@ with st.sidebar:
 
 # ── Helper: blank pages ──────────────────────────────────────────────────────
 @st.cache_data(show_spinner=False)
-def _page_preview(job_id: str, page: int) -> bytes | None:
+def _fetch_preview(job_id: str, page: int) -> bytes:
     r = requests.get(f"{API_BASE}/document/{job_id}/page/{page}", timeout=30)
-    return r.content if r.status_code == 200 else None
+    r.raise_for_status()
+    return r.content
+
+
+def _page_preview(job_id: str, page: int) -> bytes | None:
+    """None when the preview fails. Failures raise inside the cache, so they are retried."""
+    try:
+        return _fetch_preview(job_id, page)
+    except requests.RequestException:
+        return None
 
 
 def _render_blank_pages(report: dict, file_name: str) -> None:
@@ -86,6 +95,8 @@ def _render_blank_pages(report: dict, file_name: str) -> None:
                 image = _page_preview(job_id, page)
                 if image:
                     st.image(image, width="stretch")
+                else:
+                    st.caption("Preview unavailable")
                 if st.checkbox(f"Delete page {page}", value=page not in keep, key=f"blank_{job_id}_{page}"):
                     keep.discard(page)
                 else:
@@ -102,11 +113,15 @@ def _render_blank_pages(report: dict, file_name: str) -> None:
     result_key = f"blank_result_{job_id}"
     if st.button(f"Delete {len(selected)} blank page(s)", type="primary"):
         with st.spinner("Creating the new PDF…"):
-            r = requests.post(f"{API_BASE}/document/{job_id}/delete-blank-pages", json={"pages": selected}, timeout=300)
-        if r.status_code == 200:
-            st.session_state[result_key] = (selected, r.content)
-        else:
-            st.error(f"Could not delete the pages: {r.text}")
+            try:
+                r = requests.post(
+                    f"{API_BASE}/document/{job_id}/delete-blank-pages", json={"pages": selected}, timeout=300)
+                r.raise_for_status()
+                st.session_state[result_key] = (selected, r.content)
+            except requests.HTTPError:
+                st.error(f"Could not delete the pages: {r.text}")
+            except requests.RequestException:
+                st.error("Could not reach the server. Nothing was changed; please try again.")
     done, pdf = st.session_state.get(result_key, (None, None))
     if done == selected:  # hide an old result once the selection changes
         st.success(f"Deleted {len(done)} of {report['total_pages']} pages. "
@@ -115,6 +130,16 @@ def _render_blank_pages(report: dict, file_name: str) -> None:
             "Download PDF without blank pages", data=pdf,
             file_name=f"{os.path.splitext(file_name)[0]}_no_blanks.pdf", mime="application/pdf",
         )
+
+
+def _render_report_download(report: dict) -> None:
+    st.divider()
+    st.download_button(
+        "Download Full Report (JSON)",
+        data=json.dumps(report, indent=2),
+        file_name=f"qa_report_{report['job_id'][:8]}.json",
+        mime="application/json",
+    )
 
 
 # ── Helper: render report ────────────────────────────────────────────────────
@@ -141,6 +166,7 @@ def _render_report(report: dict, file_name: str) -> None:
 
     if problem_count == 0:
         st.success("No pages need rescanning.")
+        _render_report_download(report)
         return
 
     # ── Rescan table ──
@@ -196,14 +222,7 @@ def _render_report(report: dict, file_name: str) -> None:
             f"this is a dirty scanner lens. Clean the glass before rescanning."
         )
 
-    # ── Download ──
-    st.divider()
-    st.download_button(
-        "Download Full Report (JSON)",
-        data=json.dumps(report, indent=2),
-        file_name=f"qa_report_{report['job_id'][:8]}.json",
-        mime="application/json",
-    )
+    _render_report_download(report)
 
 
 # ── Main upload page ─────────────────────────────────────────────────────────

@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     # ---- Blank Page Detection ----
     # Tuned on the dev split of the golden set (pipeline/eval_golden_set.py)
-    blank_page_min_contrast: int = 25        # a mark differs from the paper by more than this
+    blank_page_min_contrast: int = 15        # a mark differs from the paper by more than this
     blank_page_min_mark_px: int = 10         # smallest mark that counts, on a 1400 px page
     blank_page_dark_cover_level: int = 110   # darker pages are covers, never blank
 
@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     fo_classifier_path: str = ""                     # blank = use pipeline/ checkpoint
 
     # ---- Folded Page Detection ----
-    fold_min_leg_ratio: float = 0.05         # fold size along an edge, fraction of page width
+    fold_min_leg_ratio: float = 0.05         # fold size along an edge, fraction of the short side
     fold_max_leg_ratio: float = 0.30
     fold_min_contrast: int = 12              # brightness change across the crease
     fold_min_support: float = 0.96           # fraction of the crease that must be visible

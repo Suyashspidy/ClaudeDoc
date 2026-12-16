@@ -216,7 +216,7 @@ Interactive Swagger docs: **http://localhost:8000/docs**
         {
           "type": "folded",
           "severity": "critical",
-          "description": "Folded corner detected at bottom-right (15% of page width).",
+          "description": "Folded corner detected at bottom-right (15% of the page's short side).",
           "location": "bottom-right",
           "confidence": 0.85,
           "recommended_action": "Unfold the page and rescan."
@@ -240,7 +240,7 @@ quality-scoring logic, and blank-page deletion.
 
 ### Golden set
 
-`pipeline/build_golden_set.py` builds about 2,300 labelled images for the blank, skew
+`pipeline/build_golden_set.py` builds about 2,500 labelled images for the blank, skew
 and fold detectors from the scanned books in `Data/` (not in the repository). Blank and
 near-blank pages are real and labelled by eye; rotations and folds are synthetic.
 

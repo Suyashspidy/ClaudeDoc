@@ -39,6 +39,13 @@ class TestBlankPageDetector:
         cv2.ellipse(blank_page, (400, 1068), (35, 10), 0, 0, 360, (20, 20, 20), -1)
         assert self.detector.detect(blank_page, page_number=1) == []
 
+    @pytest.mark.parametrize("bgr", [(0, 0, 255), (255, 0, 0), (0, 200, 0), (0, 220, 255), (228, 228, 228)],
+                             ids=["red", "blue", "green", "yellow", "faint grey"])
+    def test_coloured_and_faint_text_is_content(self, bgr):
+        img = np.full((1650, 1275, 3), 252, dtype=np.uint8)
+        cv2.putText(img, "Chapter heading", (300, 700), cv2.FONT_HERSHEY_SIMPLEX, 1.2, bgr, 2, cv2.LINE_AA)
+        assert self.detector.detect(img, page_number=1) == []
+
     def test_specks_and_yellowed_paper_are_still_blank(self):
         img = np.full((1122, 794, 3), (150, 200, 225), dtype=np.uint8)
         for x, y in ((100, 200), (500, 340), (640, 900)):

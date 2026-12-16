@@ -28,14 +28,17 @@ class BlankPageDetector(BaseDetector):
 
     def _content_marks(self, page_image: np.ndarray) -> int:
         """Number of character-sized marks, ignoring specks, stains and scan edges."""
+        s = WORK_HEIGHT / max(page_image.shape[:2])
+        page = cv2.resize(page_image, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+        channels = cv2.split(page)
         # The brightest channel keeps coloured endpapers light and black covers dark.
-        g = page_image.max(axis=2) if page_image.ndim == 3 else page_image
-        s = WORK_HEIGHT / max(g.shape)
-        g = cv2.resize(g, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
-        h, w = g.shape
-        if np.median(g) < self.dark_cover_level:
+        if np.median(np.max(channels, axis=0)) < self.dark_cover_level:
             return -1  # dark cover or inverted page: never blank
+        # Red ink is invisible in the red channel and blue ink in the blue one, so check all.
+        return max(self._channel_marks(c) for c in channels)
 
+    def _channel_marks(self, g: np.ndarray) -> int:
+        h, w = g.shape
         small = cv2.resize(g, (w // 8, h // 8), interpolation=cv2.INTER_AREA)
         background = cv2.resize(cv2.medianBlur(small, 21), (w, h))
         difference = cv2.absdiff(g, background)

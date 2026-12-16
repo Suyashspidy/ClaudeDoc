@@ -59,13 +59,31 @@ def test_refuses_pages_not_marked_blank(job, pages):
     assert _delete(job, pages).status_code == 400
 
 
+def test_temporary_file_is_removed(job, tmp_path, monkeypatch):
+    work = tmp_path / "tmp"
+    work.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(work))
+    assert _delete(job, [2]).status_code == 200
+    assert list(work.iterdir()) == []
+
+
+def test_half_written_report_is_not_ready(job):
+    (settings.report_dir / job / "report.json").write_text('{"total_pages": 4, "pa')
+    assert _delete(job, [2]).status_code == 404
+    assert client.get(f"/api/v1/report/{job}").status_code == 404
+
+
 def test_rejects_empty_selection_and_unknown_job(job):
     assert _delete(job, []).status_code == 422
     assert _delete(uuid.uuid4(), [2]).status_code == 404
     assert _delete("not-a-job", [2]).status_code == 422
 
 
-def test_preview(job):
-    r = client.get(f"/api/v1/document/{job}/page/1")
-    assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"
+def test_preview_shows_the_requested_page(job):
+    def darkest(page):
+        r = client.get(f"/api/v1/document/{job}/page/{page}")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+        return min(fitz.Pixmap(r.content).samples)
+
+    assert [darkest(p) < 128 for p in (1, 2, 3, 4)] == [True, False, True, False]
     assert client.get(f"/api/v1/document/{job}/page/5").status_code == 404

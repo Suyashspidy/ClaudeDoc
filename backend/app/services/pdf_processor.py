@@ -63,12 +63,12 @@ class PDFProcessor:
             return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("jpeg")
 
     @staticmethod
-    def without_pages(pdf_path: Path, page_numbers: Iterable[int]) -> bytes:
-        """Return a copy of the PDF without the given 1-based pages. The source file is not changed."""
+    def save_without_pages(pdf_path: Path, page_numbers: Iterable[int], out_path: Path) -> None:
+        """Write a copy of the PDF without the given 1-based pages. The source file is not changed."""
         import fitz
         with fitz.open(str(pdf_path)) as doc:
             doc.delete_pages([p - 1 for p in sorted(set(page_numbers))])
-            return doc.tobytes(garbage=3, deflate=True)
+            doc.save(str(out_path), garbage=3, deflate=True)
 
 
 class ImageProcessor:
