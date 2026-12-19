@@ -28,6 +28,14 @@ class Settings(BaseSettings):
     cache_dir: Path = Path("cache")
     max_upload_size_mb: int = 200
 
+    # Login (backend/app/auth.py). Accounts: python -m app.users add <name>
+    user_db_path: Path = Path("users/users.db")   # users and who owns each job
+    auth_secret_key: str = ""        # signs login tokens; blank = made once, kept next to user_db_path
+    token_lifetime_hours: int = 12
+    min_password_length: int = 10
+    login_max_failures: int = 5      # wrong passwords for one username before a lockout
+    login_lockout_minutes: int = 15
+
     # GPU
     use_gpu: bool = True
     rocm_visible_devices: str = "0"

@@ -29,6 +29,7 @@ services:
       - uploads:/app/uploads
       - reports:/app/reports
       - cache:/app/cache
+      - users:/app/users        # login accounts and job owners; only the API needs it
     depends_on:
       redis:
         condition: service_healthy
@@ -84,3 +85,4 @@ volumes:
   uploads:
   reports:
   cache:
+  users:

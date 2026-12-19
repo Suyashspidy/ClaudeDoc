@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT)]
 
+from app import auth  # noqa: E402
 from app.main import app  # noqa: E402
 from config.settings import settings  # noqa: E402
 
@@ -20,7 +21,12 @@ def job(tmp_path, monkeypatch):
     """A 4-page PDF whose pages 2 and 4 are reported blank."""
     monkeypatch.setattr(settings, "upload_dir", tmp_path / "up")
     monkeypatch.setattr(settings, "report_dir", tmp_path / "rep")
+    monkeypatch.setattr(settings, "user_db_path", tmp_path / "users" / "users.db")
     job_id = str(uuid.uuid4())
+    auth.add_user("alice", "alice-password")
+    auth.record_job(job_id, "alice")
+    token = client.post("/api/v1/auth/login", json={"username": "alice", "password": "alice-password"}).json()
+    client.headers["Authorization"] = f"Bearer {token['access_token']}"
     (tmp_path / "up").mkdir()
     (tmp_path / "rep" / job_id).mkdir(parents=True)
     doc = fitz.open()

@@ -179,15 +179,46 @@ variables in `.env`. The most relevant ones:
 | `MAX_UPLOAD_SIZE_MB` | `200` | Maximum upload size |
 | `BLANK_PAGE_MIN_MARK_PX` | `10` | Smallest mark that counts as content, on a page scaled to 1400 px |
 | `SKEW_THRESHOLD_DEGREES` | `2.0` | Minimum skew angle to flag |
+| `AUTH_SECRET_KEY` | blank | Signs login tokens. Blank = a random key is made once and stored next to the user database |
+| `USER_DB_PATH` | `users/users.db` | Login accounts and who owns each job |
+| `TOKEN_LIFETIME_HOURS` | `12` | How long a login lasts |
+
+---
+
+## Login
+
+Every API route except `/health` and the docs needs a login, and each user sees
+only the jobs they uploaded. There is no sign-up page: an admin adds accounts
+from the command line, where the API runs.
+
+```bash
+cd backend && python -m app.users add alice        # asks for the password (10+ characters)
+python -m app.users passwd alice                   # also logs alice out everywhere
+python -m app.users remove alice
+python -m app.users list
+
+# Docker
+docker compose exec api python -m app.users add alice
+```
+
+After 5 wrong passwords for one username, that username is locked for 15 minutes.
+Jobs uploaded before login existed have no owner, so nobody can open them.
+
+> Passwords and tokens travel in plain text over `http://`. Put the app behind
+> HTTPS (for example a reverse proxy such as Caddy or nginx) before using it
+> over a network you do not control.
 
 ---
 
 ## API reference
 
-Base path: `/api/v1`
+Base path: `/api/v1`. Log in first, then send the token on every request as
+`Authorization: Bearer <access_token>`.
 
 | Method | Endpoint | Description |
 |---|---|---|
+| `POST` | `/auth/login` | `{"username": ..., "password": ...}`; returns an `access_token` |
+| `GET` | `/auth/me` | The logged-in username |
 | `POST` | `/upload` | Upload a PDF/image; returns a `job_id` |
 | `GET` | `/status/{job_id}` | Poll job progress (0–100%) and state |
 | `GET` | `/report/{job_id}` | Full JSON QA report |
