@@ -48,7 +48,8 @@ class _Model:
             raise FileNotFoundError(f"foreign-object checkpoint not found: {ckpt_path}")
 
         self.device = "cuda" if (settings.use_gpu and torch.cuda.is_available()) else "cpu"
-        ck = torch.load(ckpt_path, map_location=self.device)
+        # weights_only: loading never runs code stored in the file.
+        ck = torch.load(ckpt_path, map_location=self.device, weights_only=True)
 
         model = models.efficientnet_v2_s()
         model.classifier[1] = torch.nn.Linear(model.classifier[1].in_features, 2)

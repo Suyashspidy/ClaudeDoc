@@ -9,12 +9,13 @@ from pathlib import Path
 
 import fitz
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 
 from app.auth import current_user, forget_job, record_job, require_job_owner
 from app.models.schemas import DeleteBlankPagesRequest, IssueType, JobStatus, StatusResponse, UploadResponse
-from app.services.pdf_processor import PDFProcessor
+from app.services.pdf_processor import PDFProcessor, UnsafeUpload, validate_upload
 from app.worker import process_document
 from config.settings import settings
 
@@ -50,6 +51,15 @@ async def upload_document(file: UploadFile = File(...), user: str = Depends(curr
                 raise HTTPException(status_code=413, detail="File exceeds maximum allowed size.")
             out.write(chunk)
 
+    try:
+        await run_in_threadpool(validate_upload, upload_path)
+    except UnsafeUpload as exc:
+        upload_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc))
+    except BaseException:
+        upload_path.unlink(missing_ok=True)
+        raise
+
     # The caller never sees this job ID if anything below fails, so nothing may be left behind.
     try:
         record_job(job_id, user)  # before dispatch: in eager mode the task runs right here
@@ -83,7 +93,9 @@ async def get_status(job_id: uuid.UUID, user: str = Depends(current_user)) -> St
     if result.state == "SUCCESS":
         return StatusResponse(job_id=job_id, status=JobStatus.completed, progress=100, message="Processing complete.")
     if result.state == "FAILURE":
-        return StatusResponse(job_id=job_id, status=JobStatus.failed, progress=0, message="Processing failed.", error=str(result.info))
+        # The exception text can hold file paths; it is in the server log, not in the response.
+        return StatusResponse(job_id=job_id, status=JobStatus.failed, progress=0, message="Processing failed.",
+                              error="The document could not be processed. The server log has the details.")
 
     return StatusResponse(job_id=job_id, status=JobStatus.processing, progress=0, message=result.state)
 
