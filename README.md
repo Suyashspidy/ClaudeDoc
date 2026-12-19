@@ -211,12 +211,11 @@ The user database and its signing key (`secret.key`, next to it) can be used to
 make logins, so they are readable only by the account that runs the API. Keep them
 out of backups that others can read.
 
-> **HTTPS is required for real use.** Streamlit (port 8501) serves plain `http://`,
-> so the password typed on the login screen travels unencrypted between the browser
-> and the frontend. Put a reverse proxy with HTTPS, such as Caddy or nginx, in front
-> of port 8501 before using the app over a network you do not control.
-> `docker-compose.yml` publishes the API (8000) and Redis (6379) on `127.0.0.1` only;
-> the frontend reaches the API over the Docker network.
+> **The app is reachable from this PC only.** The frontend (8501), the API (8000)
+> and Redis (6379) all listen on `127.0.0.1`: `.streamlit/config.toml` sets this for
+> `streamlit run`, and `docker-compose.yml` for Docker. Streamlit serves plain `http://`,
+> so do not open it to other machines without an HTTPS reverse proxy (such as Caddy or
+> nginx) in front of it; otherwise login passwords cross the network unencrypted.
 
 ---
 

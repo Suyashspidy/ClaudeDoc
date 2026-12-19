@@ -1,0 +1,6 @@
+# Read when Streamlit is started from the repository root (streamlit run frontend/app.py).
+[server]
+# This PC only: other machines on the network cannot open the app. The login page would
+# otherwise be reachable over plain http from anyone on the same network.
+address = "127.0.0.1"
+port = 8501
