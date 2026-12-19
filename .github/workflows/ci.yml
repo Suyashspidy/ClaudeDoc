@@ -40,7 +40,7 @@ jobs:
 
       - name: Type check with mypy
         run: |
-          pip install mypy
+          pip install mypy==2.5.0
           mypy backend/app --ignore-missing-imports --no-strict-optional
 
       - name: Run unit tests
