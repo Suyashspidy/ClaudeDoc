@@ -93,3 +93,19 @@ class StatusResponse(BaseModel):
     progress: float = Field(ge=0.0, le=100.0)
     message: str
     error: Optional[str] = None
+
+
+MAX_USERNAME_LENGTH = 100
+MAX_PASSWORD_LENGTH = 1000
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=MAX_USERNAME_LENGTH)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    username: str

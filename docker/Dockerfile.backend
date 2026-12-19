@@ -35,7 +35,7 @@ COPY config/ ./config/
 COPY pipeline/fo_classifier_effv2s.pt ./pipeline/fo_classifier_effv2s.pt
 
 # Create storage directories
-RUN mkdir -p uploads reports cache
+RUN mkdir -p uploads reports cache users
 
 # The code imports both `app.*` (under backend/) and `config.*` (repo root).
 ENV PYTHONPATH=/app/backend:/app

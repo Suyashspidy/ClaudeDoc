@@ -8,16 +8,18 @@ import uuid
 from pathlib import Path
 
 import fitz
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 
+from app.auth import current_user, forget_job, record_job, require_job_owner
 from app.models.schemas import DeleteBlankPagesRequest, IssueType, JobStatus, StatusResponse, UploadResponse
 from app.services.pdf_processor import PDFProcessor
 from app.worker import process_document
 from config.settings import settings
 
-router = APIRouter(prefix="/api/v1", tags=["QA"])
+# Every route needs a login; routes for one job also check that the job is the user's.
+router = APIRouter(prefix="/api/v1", tags=["QA"], dependencies=[Depends(current_user)])
 
 ALLOWED_TYPES = {
     "application/pdf",
@@ -31,7 +33,7 @@ ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", 
 
 
 @router.post("/upload", response_model=UploadResponse, summary="Upload a document for QA processing")
-async def upload_document(file: UploadFile = File(...)) -> UploadResponse:
+async def upload_document(file: UploadFile = File(...), user: str = Depends(current_user)) -> UploadResponse:
     suffix = Path(file.filename).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=415, detail=f"Unsupported file type: {suffix}")
@@ -48,8 +50,15 @@ async def upload_document(file: UploadFile = File(...)) -> UploadResponse:
                 raise HTTPException(status_code=413, detail="File exceeds maximum allowed size.")
             out.write(chunk)
 
-    # Dispatch async Celery task
-    process_document.apply_async(args=[job_id, str(upload_path)], task_id=job_id)
+    # The caller never sees this job ID if anything below fails, so nothing may be left behind.
+    try:
+        record_job(job_id, user)  # before dispatch: in eager mode the task runs right here
+        process_document.apply_async(args=[job_id, str(upload_path)], task_id=job_id)
+    except Exception:
+        upload_path.unlink(missing_ok=True)
+        shutil.rmtree(settings.report_dir / job_id, ignore_errors=True)
+        forget_job(job_id)
+        raise
 
     return UploadResponse(
         job_id=job_id,
@@ -60,7 +69,9 @@ async def upload_document(file: UploadFile = File(...)) -> UploadResponse:
 
 
 @router.get("/status/{job_id}", response_model=StatusResponse, summary="Get job processing status")
-async def get_status(job_id: str) -> StatusResponse:
+async def get_status(job_id: uuid.UUID, user: str = Depends(current_user)) -> StatusResponse:
+    require_job_owner(job_id, user)
+    job_id = str(job_id)
     from celery.result import AsyncResult
     result = AsyncResult(job_id)
 
@@ -78,21 +89,24 @@ async def get_status(job_id: str) -> StatusResponse:
 
 
 @router.get("/report/{job_id}", summary="Get the full JSON QA report")
-async def get_report(job_id: str) -> JSONResponse:
+async def get_report(job_id: uuid.UUID, user: str = Depends(current_user)) -> JSONResponse:
+    require_job_owner(job_id, user)
     return JSONResponse(content=_read_report(job_id))
 
 
 @router.get("/report/{job_id}/pdf", summary="Download the PDF QA report")
-async def download_pdf_report(job_id: str) -> FileResponse:
-    pdf_path = settings.report_dir / job_id / "qa_report.pdf"
+async def download_pdf_report(job_id: uuid.UUID, user: str = Depends(current_user)) -> FileResponse:
+    require_job_owner(job_id, user)
+    pdf_path = settings.report_dir / str(job_id) / "qa_report.pdf"
     if not pdf_path.exists():
         raise HTTPException(status_code=404, detail="PDF report not found.")
     return FileResponse(str(pdf_path), media_type="application/pdf", filename=f"qa_report_{job_id}.pdf")
 
 
 @router.get("/report/{job_id}/page/{page_num}", summary="Get an annotated page thumbnail")
-async def get_annotated_page(job_id: str, page_num: int) -> FileResponse:
-    thumb_path = settings.report_dir / job_id / "thumbnails" / f"page_{page_num}_annotated.jpg"
+async def get_annotated_page(job_id: uuid.UUID, page_num: int, user: str = Depends(current_user)) -> FileResponse:
+    require_job_owner(job_id, user)
+    thumb_path = settings.report_dir / str(job_id) / "thumbnails" / f"page_{page_num}_annotated.jpg"
     if not thumb_path.exists():
         raise HTTPException(status_code=404, detail=f"Annotated page {page_num} not found.")
     return FileResponse(str(thumb_path), media_type="image/jpeg")
@@ -117,7 +131,8 @@ def _read_report(job_id: object) -> dict:
 
 # Plain `def` endpoints: FastAPI runs them in a thread, so PDF work does not block the server.
 @router.get("/document/{job_id}/page/{page_num}", summary="Get a small preview of an uploaded page")
-def preview_page(job_id: uuid.UUID, page_num: int) -> Response:
+def preview_page(job_id: uuid.UUID, page_num: int, user: str = Depends(current_user)) -> Response:
+    require_job_owner(job_id, user)
     try:
         jpeg = PDFProcessor.render_preview(_uploaded_pdf(job_id), page_num)
     except IndexError:
@@ -128,8 +143,10 @@ def preview_page(job_id: uuid.UUID, page_num: int) -> Response:
 
 
 @router.post("/document/{job_id}/delete-blank-pages", summary="Get a copy of the PDF without chosen blank pages")
-def delete_blank_pages(job_id: uuid.UUID, request: DeleteBlankPagesRequest) -> FileResponse:
+def delete_blank_pages(job_id: uuid.UUID, request: DeleteBlankPagesRequest,
+                       user: str = Depends(current_user)) -> FileResponse:
     """The uploaded file is kept unchanged. Only pages the report marked blank can be deleted."""
+    require_job_owner(job_id, user)
     pdf_path = _uploaded_pdf(job_id)
     report = _read_report(job_id)
     blank = {p["page_number"] for p in report["pages"]
@@ -157,16 +174,13 @@ def delete_blank_pages(job_id: uuid.UUID, request: DeleteBlankPagesRequest) -> F
 
 
 @router.delete("/job/{job_id}", summary="Delete a job and its files")
-async def delete_job(job_id: str) -> dict:
-    job_dir = settings.report_dir / job_id
-    upload_files = list(settings.upload_dir.glob(f"{job_id}.*"))
-
-    if not job_dir.exists() and not upload_files:
-        raise HTTPException(status_code=404, detail="Job not found.")
-
-    if job_dir.exists():
-        shutil.rmtree(job_dir)
-    for f in upload_files:
+async def delete_job(job_id: uuid.UUID, user: str = Depends(current_user)) -> dict:
+    require_job_owner(job_id, user)
+    job_id = str(job_id)
+    # Files first, ownership last: if this stops halfway, the owner can simply delete again.
+    shutil.rmtree(settings.report_dir / job_id, ignore_errors=True)
+    for f in settings.upload_dir.glob(f"{job_id}.*"):
         f.unlink(missing_ok=True)
+    forget_job(job_id)
 
     return {"job_id": job_id, "deleted": True}

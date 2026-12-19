@@ -4,12 +4,23 @@ import json
 import os
 import time
 
+from urllib.parse import urlparse
+
 import requests
 import streamlit as st
 
 # Configurable so the same frontend can target a local run or the remote backend.
-# docker-compose already passes API_BASE as an env var; honour it here.
-API_BASE = os.environ.get("API_BASE", "http://165.245.143.135:8000/api/v1")
+# docker-compose passes API_BASE (the API inside the same Docker network).
+API_BASE = os.environ.get("API_BASE", "http://127.0.0.1:8000/api/v1")
+
+
+def _sends_secrets_in_clear(url: str) -> bool:
+    """Plain http is only allowed to this machine or to a one-word host such as Docker's `api`."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    local = host in ("localhost", "127.0.0.1", "::1") or (host != "" and "." not in host and ":" not in host)
+    return parsed.scheme != "https" and not local
+
 
 st.set_page_config(
     page_title="ClaudeDoc — Book Scan QA",
@@ -18,10 +29,70 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# ── Login ───────────────────────────────────────────────────────────────────
+def _log_out() -> None:
+    for key in list(st.session_state):
+        del st.session_state[key]
+
+
+def _expire() -> None:
+    _log_out()
+    st.session_state["expired"] = True  # shown on the login screen, after the rerun
+    st.rerun()
+
+
+def _api(method: str, path: str, **kwargs) -> requests.Response:
+    """Call the backend as the logged-in user. An expired login goes back to the login screen."""
+    headers = {"Authorization": f"Bearer {st.session_state['token']}"}
+    r = requests.request(method, f"{API_BASE}{path}", headers=headers, **kwargs)
+    if r.status_code == 401:
+        _expire()
+    return r
+
+
+def _login_screen() -> None:
+    st.title("📖 Book Scan QA")
+    if _sends_secrets_in_clear(API_BASE) and os.environ.get("ALLOW_INSECURE_HTTP") != "true":
+        st.error(f"The API address {API_BASE} is not https, so your password would travel unencrypted. "
+                 "Set API_BASE to an https address (or ALLOW_INSECURE_HTTP=true on a trusted network).")
+        return
+    if st.session_state.pop("expired", False):
+        st.warning("Your login has expired. Please log in again.")
+    with st.form("login"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Log in", type="primary")
+    if not submitted:
+        return
+    try:
+        r = requests.post(f"{API_BASE}/auth/login", json={"username": username, "password": password}, timeout=30)
+    except requests.RequestException:
+        st.error("Could not reach the server. Please try again.")
+        return
+    if r.status_code == 200:
+        st.session_state["token"] = r.json()["access_token"]
+        st.session_state["username"] = r.json()["username"]
+        st.rerun()
+    elif r.status_code in (401, 422):
+        st.error("Wrong username or password.")
+    else:
+        st.error(r.json().get("detail", "Login failed.") if r.headers.get("content-type") == "application/json"
+                 else "Login failed.")
+
+
+if "token" not in st.session_state:
+    _login_screen()
+    st.stop()
+
+
 # ── Sidebar ─────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.title("ClaudeDoc")
     st.caption("AI Book Scan Quality Assurance")
+    st.caption(f"Logged in as **{st.session_state['username']}**")
+    if st.button("Log out"):
+        _log_out()
+        st.rerun()
     st.divider()
     st.markdown("**What this agent detects:**")
     st.markdown("""
@@ -44,8 +115,10 @@ with st.sidebar:
 
 # ── Helper: blank pages ──────────────────────────────────────────────────────
 @st.cache_data(show_spinner=False)
-def _fetch_preview(job_id: str, page: int) -> bytes:
-    r = requests.get(f"{API_BASE}/document/{job_id}/page/{page}", timeout=30)
+def _fetch_preview(job_id: str, page: int, token: str) -> bytes:
+    # The token is an argument so it is part of the cache key: one user's previews never serve another.
+    r = requests.get(f"{API_BASE}/document/{job_id}/page/{page}", timeout=30,
+                     headers={"Authorization": f"Bearer {token}"})
     r.raise_for_status()
     return r.content
 
@@ -53,7 +126,11 @@ def _fetch_preview(job_id: str, page: int) -> bytes:
 def _page_preview(job_id: str, page: int) -> bytes | None:
     """None when the preview fails. Failures raise inside the cache, so they are retried."""
     try:
-        return _fetch_preview(job_id, page)
+        return _fetch_preview(job_id, page, st.session_state["token"])
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 401:
+            _expire()
+        return None
     except requests.RequestException:
         return None
 
@@ -114,8 +191,7 @@ def _render_blank_pages(report: dict, file_name: str) -> None:
     if st.button(f"Delete {len(selected)} blank page(s)", type="primary"):
         with st.spinner("Creating the new PDF…"):
             try:
-                r = requests.post(
-                    f"{API_BASE}/document/{job_id}/delete-blank-pages", json={"pages": selected}, timeout=300)
+                r = _api("POST", f"/document/{job_id}/delete-blank-pages", json={"pages": selected}, timeout=300)
                 r.raise_for_status()
                 st.session_state[result_key] = (selected, r.content)
             except requests.HTTPError:
@@ -241,8 +317,8 @@ if uploaded_file is not None:
     if st.button("Run QA Check", type="primary", use_container_width=True):
 
         with st.spinner("Uploading…"):
-            resp = requests.post(
-                f"{API_BASE}/upload",
+            resp = _api(
+                "POST", "/upload",
                 files={"file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)},
                 timeout=120,
             )
@@ -254,7 +330,7 @@ if uploaded_file is not None:
 
         progress_bar = st.progress(0, text="Starting…")
         while True:
-            sr = requests.get(f"{API_BASE}/status/{job_id}", timeout=10)
+            sr = _api("GET", f"/status/{job_id}", timeout=10)
             if sr.status_code != 200:
                 st.error("Lost connection to server.")
                 st.stop()
@@ -272,7 +348,7 @@ if uploaded_file is not None:
 
         progress_bar.progress(100, text="Done!")
 
-        rr = requests.get(f"{API_BASE}/report/{job_id}", timeout=30)
+        rr = _api("GET", f"/report/{job_id}", timeout=30)
         if rr.status_code != 200:
             st.error("Could not load report.")
             st.stop()

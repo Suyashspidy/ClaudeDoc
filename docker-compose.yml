@@ -4,7 +4,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"   # this machine only: Redis has no password
     volumes:
       - redis_data:/data
     healthcheck:
@@ -18,8 +18,11 @@ services:
       context: .
       dockerfile: docker/Dockerfile.backend
     ports:
-      - "8000:8000"
+      # This machine only: the frontend reaches the API over the Docker network. To use the
+      # API from elsewhere, put it behind an HTTPS reverse proxy rather than opening this port.
+      - "127.0.0.1:8000:8000"
     environment:
+      - USER_DB_PATH=/app/users/users.db   # fixed, so accounts stay on the users volume
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER=redis://redis:6379/0
       - CELERY_BACKEND=redis://redis:6379/1
@@ -29,6 +32,7 @@ services:
       - uploads:/app/uploads
       - reports:/app/reports
       - cache:/app/cache
+      - users:/app/users        # login accounts and job owners; only the API needs it
     depends_on:
       redis:
         condition: service_healthy
@@ -84,3 +88,4 @@ volumes:
   uploads:
   reports:
   cache:
+  users:
