@@ -35,6 +35,8 @@ jobs:
         run: |
           pip install ruff==0.15.18
           ruff check backend/ config/ frontend/
+          # Security rules (bandit) on the app code; tests may use assert and subprocess.
+          ruff check --select S backend/app config frontend
 
       - name: Type check with mypy
         run: |

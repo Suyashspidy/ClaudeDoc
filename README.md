@@ -181,6 +181,9 @@ variables in `.env`. The most relevant ones:
 | `MAX_UPLOAD_SIZE_MB` | `200` | Maximum upload size |
 | `BLANK_PAGE_MIN_MARK_PX` | `10` | Smallest mark that counts as content, on a page scaled to 1400 px |
 | `SKEW_THRESHOLD_DEGREES` | `2.0` | Minimum skew angle to flag |
+| `MAX_PAGES` | `2000` | Longest PDF accepted |
+| `MAX_PAGE_PIXELS` | `6000000` | A rendered page is scaled down to at most this many pixels |
+| `MAX_IMAGE_PIXELS` | `100000000` | Largest image file accepted |
 | `AUTH_SECRET_KEY` | blank | Signs login tokens. Blank = a random key is made once and stored next to the user database |
 | `USER_DB_PATH` | `users/users.db` | Login accounts and who owns each job. A relative path counts from the repository root |
 | `TOKEN_LIFETIME_HOURS` | `12` | How long a login lasts |
@@ -226,6 +229,22 @@ out of backups that others can read.
 > Streamlit serves plain `http://`, so do not open it to other machines without an
 > HTTPS reverse proxy (such as Caddy or nginx) in front of it; otherwise login
 > passwords cross the network unencrypted.
+
+## Uploaded files
+
+Every upload is checked before any detector opens it:
+- its content must match its extension (a renamed file is refused);
+- password-protected PDFs, PDFs over `MAX_PAGES` pages and images over
+  `MAX_IMAGE_PIXELS` are refused, and nothing is kept;
+- pages are rendered at no more than `MAX_PAGE_PIXELS` pixels and 10,000 pixels
+  a side, so a crafted page size cannot use up memory.
+
+The API sends no CORS headers: only the Streamlit server calls it, so no website
+open in your browser can. Failure details go to the server log, not to the screen.
+
+The foreign-object model loads with `weights_only=True`, so the checkpoint cannot
+run code. `torch` stays at 2.9.1 to match the ROCm image; its open advisories
+concern loading untrusted model files or TorchScript, which the app does not do.
 
 ---
 

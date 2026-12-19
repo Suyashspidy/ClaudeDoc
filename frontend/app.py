@@ -44,7 +44,8 @@ def _expire() -> None:
 def _api(method: str, path: str, **kwargs) -> requests.Response:
     """Call the backend as the logged-in user. An expired login goes back to the login screen."""
     headers = {"Authorization": f"Bearer {st.session_state['token']}"}
-    r = requests.request(method, f"{API_BASE}{path}", headers=headers, **kwargs)
+    timeout = kwargs.pop("timeout", 60)
+    r = requests.request(method, f"{API_BASE}{path}", headers=headers, timeout=timeout, **kwargs)
     if r.status_code == 401:
         _expire()
     return r
@@ -323,7 +324,11 @@ if uploaded_file is not None:
                 timeout=120,
             )
         if resp.status_code != 200:
-            st.error(f"Upload failed: {resp.text}")
+            try:
+                reason = resp.json()["detail"]
+            except (ValueError, KeyError, TypeError):
+                reason = resp.text
+            st.error(f"Upload failed: {reason}")
             st.stop()
 
         job_id = resp.json()["job_id"]

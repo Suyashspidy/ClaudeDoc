@@ -8,6 +8,8 @@ import threading
 import uuid
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,6 +21,7 @@ from app.main import app  # noqa: E402
 from config.settings import settings  # noqa: E402
 
 PASSWORD = "correct-horse-1"
+PNG = cv2.imencode(".png", np.full((8, 8, 3), 255, np.uint8))[1].tobytes()
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +123,7 @@ def test_new_account_with_an_old_name_does_not_get_old_jobs():
 
 def test_upload_records_the_owner(monkeypatch):
     monkeypatch.setattr("app.api.routes.process_document.apply_async", lambda **kw: None)
-    r = client.post("/api/v1/upload", headers=_headers(), files={"file": ("a.png", b"x", "image/png")})
+    r = client.post("/api/v1/upload", headers=_headers(), files={"file": ("a.png", PNG, "image/png")})
     assert r.status_code == 200
     assert auth.job_owner(r.json()["job_id"]) == "alice"
 
@@ -133,7 +136,7 @@ def test_failed_upload_leaves_nothing_behind(monkeypatch, broken):
     monkeypatch.setattr("app.api.routes.process_document.apply_async", fail)
     headers = _headers()
     with pytest.raises(RuntimeError):
-        client.post("/api/v1/upload", headers=headers, files={"file": ("a.png", b"x", "image/png")})
+        client.post("/api/v1/upload", headers=headers, files={"file": ("a.png", PNG, "image/png")})
     assert list(settings.upload_dir.iterdir()) == []
     with auth.closing(auth._db()) as conn:
         assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0

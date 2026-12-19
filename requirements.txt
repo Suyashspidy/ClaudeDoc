@@ -1,14 +1,19 @@
 # ── Core API ──────────────────────────────────────────────────────────────────
+# Minimums below include security fixes (pip-audit, 2026-12-18).
 fastapi>=0.115.0
+starlette>=1.3.1             # request-path and form-limit fixes
 uvicorn[standard]>=0.30.6
-python-multipart>=0.0.12
+python-multipart>=0.0.31
 pydantic>=2.13.4
 pydantic-settings>=2.7.0
 
 # ── PDF & Image Processing ────────────────────────────────────────────────────
 PyMuPDF>=1.24.11
 opencv-python-headless>=4.10.0.84
-Pillow>=12.2.0
+# Pillow 13 (more fixes) needs Python 3.11+. The backend never opens image files with
+# Pillow (OpenCV and PyMuPDF do), so 12.3 is enough on the Python 3.10 ROCm image.
+Pillow>=13.0.0; python_version >= "3.11"
+Pillow>=12.3.0; python_version < "3.11"
 numpy>=2.2.0  # 2.4+ needs Python >=3.11; CI/Docker target 3.10, so allow 2.2.x there
 
 # ── AI / ML ───────────────────────────────────────────────────────────────────
@@ -29,8 +34,10 @@ reportlab>=4.2.5
 pytesseract>=0.3.13
 
 # ── Frontend ──────────────────────────────────────────────────────────────────
-streamlit>=1.41.0
-requests>=2.32.3
+streamlit>=1.68.0; python_version >= "3.11"   # first release that accepts Pillow 13
+streamlit>=1.65.0; python_version < "3.11"
+requests>=2.32.4
+urllib3>=2.8.0
 
 # ── Testing ───────────────────────────────────────────────────────────────────
 pytest>=8.3.3

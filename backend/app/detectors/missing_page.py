@@ -1,5 +1,6 @@
 """Missing page detector — extracts page numbers from content and identifies sequence gaps."""
 from __future__ import annotations
+import logging
 import re
 from typing import List, Optional, Dict, Tuple
 import numpy as np
@@ -170,8 +171,8 @@ class MissingPageDetector(BaseDetector):
                 else:
                     results[i + 1] = None
             doc.close()
-        except Exception:
-            pass
+        except Exception:  # unreadable text layer: fall back to no page numbers
+            logging.getLogger(__name__).warning("Could not read page numbers from the text layer", exc_info=True)
 
         return results
 

@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     debug: bool = False
 
     # API
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"   # Docker starts uvicorn with its own --host
     port: int = 8000
 
     # Google Gemini
@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     report_dir: Path = Path("reports")
     cache_dir: Path = Path("cache")
     max_upload_size_mb: int = 200
+    # Limits for crafted or broken files, which could otherwise use up memory or time.
+    max_pages: int = 2000                    # pages per PDF
+    max_page_pixels: int = 6_000_000         # a rendered page is scaled down to at most this
+    max_image_pixels: int = 100_000_000      # uploaded image files
 
     # Login (backend/app/auth.py). Accounts: python -m app.users add <name>
     # Users and who owns each job. A relative path counts from the repository root, so
