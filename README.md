@@ -1,8 +1,8 @@
 # ClaudeDoc — AI Document Quality Assurance Agent
 
 ClaudeDoc is an AI-powered document QA system that automatically inspects scanned
-PDFs and images for quality defects — missing pages, blank pages, skew, and folded
-corners — and produces a structured, page-by-page quality report with an overall
+PDFs and images for quality defects — missing pages, blank pages, skew, folded
+corners, and foreign objects — and produces a structured, page-by-page quality report with an overall
 quality score and an optional plain-English narrative.
 
 It is built for **document-processing companies, archives, and enterprise scanning
@@ -29,12 +29,15 @@ detection pipeline and returns a JSON report containing:
 | **Blank Pages** | ✅ Active | Pages with no character-sized mark. You can keep them or download a copy of the PDF without them |
 | **Skew / Rotation** | ✅ Active | Pages tilted up to 20°, with the angle in degrees, from how well the text rows line up |
 | **Folded Corners** | ✅ Active | A straight diagonal crease that cuts off a page corner |
-| **Foreign Objects** | 🚧 In development | Cards, IDs, receipts, slips, and other papers scanned *over* the page and hiding text. A custom detector is being trained — see [Roadmap](#roadmap). |
+| **Foreign Objects** | ✅ Active | Pages with a card, receipt, slip, bookmark or similar item lying on them. It flags the whole page and does not mark where the object is |
 | **Scanner Artifacts** | ⏸️ Disabled | Dirty-scanner streak lines. Present in the codebase but not wired into the pipeline (too many false positives on text). |
 
-> **Note:** The `foreign_object.py` and `scanner_artifact.py` detector modules exist
-> in the source tree but are **not** currently part of the live pipeline. Only the
-> four "Active" modules above run today.
+> **Note:** The `foreign_object.py` (an older YOLO detector, replaced by
+> `foreign_object_classifier.py`) and `scanner_artifact.py` modules exist in the source
+> tree but are **not** part of the live pipeline. Only the five "Active" modules above
+> run today. The foreign-object module needs `torch`, `torchvision` and the model file
+> `pipeline/fo_classifier_effv2s.pt`; if any is missing, it is skipped with a warning in
+> the log and the other modules still run.
 
 ---
 
@@ -54,10 +57,10 @@ detection pipeline and returns a JSON report containing:
 
 - **Backend:** FastAPI (REST API) + Celery (async job processing) + Redis (broker/result store)
 - **Document processing:** PyMuPDF (page rasterisation + text-layer extraction) and OpenCV (image analysis)
-- **Detectors:** pure-Python/OpenCV modules orchestrated by `DocumentQAPipeline`
+- **Detectors:** Python/OpenCV modules, plus a PyTorch image classifier (EfficientNetV2-S) for foreign objects, orchestrated by `DocumentQAPipeline`
 - **Report narrative:** Google Gemini API (optional; falls back to a templated summary if no key is set)
 - **Frontend:** Streamlit drag-and-drop UI with an issues table, copy-paste page list, and JSON download
-- **Deployment target:** optionally an AMD ROCm GPU host (e.g. DigitalOcean MI300X) for future GPU-accelerated detectors; the active detectors run fine on CPU
+- **Deployment target:** optionally an AMD ROCm GPU host (e.g. DigitalOcean MI300X) to speed up the foreign-object classifier; it also runs on CPU, more slowly, and the other detectors use only the CPU
 
 ### Project structure
 
@@ -70,7 +73,8 @@ ClaudeDoc/
 │       │   ├── skew.py              ✅ active
 │       │   ├── folded_page.py       ✅ active
 │       │   ├── missing_page.py      ✅ active
-│       │   ├── foreign_object.py    🚧 in development
+│       │   ├── foreign_object_classifier.py  ✅ active
+│       │   ├── foreign_object.py    ⏸️ old YOLO version, not used
 │       │   └── scanner_artifact.py  ⏸️ disabled
 │       ├── services/
 │       │   ├── pipeline.py          # orchestrates the detectors → QAReport
@@ -176,7 +180,7 @@ variables in `.env`. The most relevant ones:
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis connection string |
 | `CELERY_BROKER` | `redis://localhost:6379/0` | Celery broker URL |
 | `CELERY_BACKEND` | `redis://localhost:6379/1` | Celery result backend URL |
-| `USE_GPU` | `true` | Enable AMD ROCm GPU acceleration (for future GPU detectors) |
+| `USE_GPU` | `true` | Run the foreign-object classifier on the GPU (CUDA or ROCm) when PyTorch finds one; otherwise it uses the CPU |
 | `ROCM_VISIBLE_DEVICES` | `0` | Which ROCm device to use |
 | `MAX_UPLOAD_SIZE_MB` | `200` | Maximum upload size |
 | `BLANK_PAGE_MIN_MARK_PX` | `10` | Smallest mark that counts as content, on a page scaled to 1400 px |
@@ -323,10 +327,9 @@ python pipeline/eval_golden_set.py --split test   # report this
 
 ## Roadmap
 
-- **Foreign-object detection** — train a custom object detector to flag cards, IDs,
-  receipts, slips, bills, and other papers scanned *over* a page and hiding text.
-  This targets enterprise scanning workflows where such objects are accidentally
-  captured. Work in progress.
+- **Foreign-object detection** — measure it on real scanner pages with objects on them
+  (so far it is tested on phone photos and synthetic pages), and reduce false flags on
+  photo-heavy pages such as yearbooks and brochures.
 - Check the skew and folded-corner detectors on real defective scans; the golden set
   uses synthetic ones.
 - Re-evaluate scanner-artifact detection with a more precise, lower-false-positive
