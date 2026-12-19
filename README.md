@@ -139,7 +139,8 @@ cp .env.example .env
 #   Set GOOGLE_API_KEY in .env (optional)
 
 # 3. Make sure Redis is running on localhost:6379
-#    (e.g. `redis-server`, or via Docker: `docker run -p 6379:6379 redis`)
+#    (e.g. `redis-server`, or via Docker: `docker run -p 127.0.0.1:6379:6379 redis`;
+#    plain `-p 6379:6379` would open Redis, which has no password, to your network)
 
 # 4. Start the services (each in its own terminal)
 
@@ -150,7 +151,7 @@ uvicorn backend.app.main:app --reload --port 8000
 celery -A backend.app.worker.celery_app worker --loglevel=info
 
 # Terminal 3 — Streamlit frontend
-streamlit run frontend/app.py
+streamlit run frontend/app.py --server.address 127.0.0.1
 
 # (optional) Terminal 4 — generate synthetic test documents
 python sample_docs/generate_samples.py
@@ -211,12 +212,20 @@ The user database and its signing key (`secret.key`, next to it) can be used to
 make logins, so they are readable only by the account that runs the API. Keep them
 out of backups that others can read.
 
-> **HTTPS is required for real use.** Streamlit (port 8501) serves plain `http://`,
-> so the password typed on the login screen travels unencrypted between the browser
-> and the frontend. Put a reverse proxy with HTTPS, such as Caddy or nginx, in front
-> of port 8501 before using the app over a network you do not control.
-> `docker-compose.yml` publishes the API (8000) and Redis (6379) on `127.0.0.1` only;
-> the frontend reaches the API over the Docker network.
+> **The local and Docker setups are reachable from this PC only.** In them the
+> frontend (8501), the API (8000) and Redis (6379) listen on `127.0.0.1`:
+> - `streamlit run`: `.streamlit/config.toml` sets this, but Streamlit reads it only
+>   when started from the repository root. From another folder, pass
+>   `--server.address 127.0.0.1` yourself.
+> - Docker: `docker-compose.yml` publishes every port on `127.0.0.1`. Use Docker
+>   Engine 28 or later: older versions let other machines on the same local network
+>   reach ports published on `127.0.0.1`.
+> - `huggingface/app.py` is the exception: it is for Hugging Face Spaces and listens
+>   on all interfaces (`0.0.0.0:7860`). Do not run it on a PC you want to keep private.
+>
+> Streamlit serves plain `http://`, so do not open it to other machines without an
+> HTTPS reverse proxy (such as Caddy or nginx) in front of it; otherwise login
+> passwords cross the network unencrypted.
 
 ---
 
