@@ -4,12 +4,23 @@ import json
 import os
 import time
 
+from urllib.parse import urlparse
+
 import requests
 import streamlit as st
 
 # Configurable so the same frontend can target a local run or the remote backend.
-# docker-compose already passes API_BASE as an env var; honour it here.
-API_BASE = os.environ.get("API_BASE", "http://165.245.143.135:8000/api/v1")
+# docker-compose passes API_BASE (the API inside the same Docker network).
+API_BASE = os.environ.get("API_BASE", "http://127.0.0.1:8000/api/v1")
+
+
+def _sends_secrets_in_clear(url: str) -> bool:
+    """Plain http is only allowed to this machine or to a one-word host such as Docker's `api`."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    local = host in ("localhost", "127.0.0.1", "::1") or (host != "" and "." not in host and ":" not in host)
+    return parsed.scheme != "https" and not local
+
 
 st.set_page_config(
     page_title="ClaudeDoc — Book Scan QA",
@@ -24,19 +35,29 @@ def _log_out() -> None:
         del st.session_state[key]
 
 
+def _expire() -> None:
+    _log_out()
+    st.session_state["expired"] = True  # shown on the login screen, after the rerun
+    st.rerun()
+
+
 def _api(method: str, path: str, **kwargs) -> requests.Response:
     """Call the backend as the logged-in user. An expired login goes back to the login screen."""
     headers = {"Authorization": f"Bearer {st.session_state['token']}"}
     r = requests.request(method, f"{API_BASE}{path}", headers=headers, **kwargs)
     if r.status_code == 401:
-        _log_out()
-        st.warning("Your login has expired. Please log in again.")
-        st.rerun()
+        _expire()
     return r
 
 
 def _login_screen() -> None:
     st.title("📖 Book Scan QA")
+    if _sends_secrets_in_clear(API_BASE) and os.environ.get("ALLOW_INSECURE_HTTP") != "true":
+        st.error(f"The API address {API_BASE} is not https, so your password would travel unencrypted. "
+                 "Set API_BASE to an https address (or ALLOW_INSECURE_HTTP=true on a trusted network).")
+        return
+    if st.session_state.pop("expired", False):
+        st.warning("Your login has expired. Please log in again.")
     with st.form("login"):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
@@ -106,6 +127,10 @@ def _page_preview(job_id: str, page: int) -> bytes | None:
     """None when the preview fails. Failures raise inside the cache, so they are retried."""
     try:
         return _fetch_preview(job_id, page, st.session_state["token"])
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 401:
+            _expire()
+        return None
     except requests.RequestException:
         return None
 

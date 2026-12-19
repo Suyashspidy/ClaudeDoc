@@ -1,19 +1,24 @@
 """Manage login accounts from the command line. There is no sign-up page.
 
+    cd backend
     python -m app.users add <username>       # asks for the password
     python -m app.users passwd <username>    # also logs that user out everywhere
     python -m app.users remove <username>
     python -m app.users list
 
-Run it where the API runs (in Docker: docker compose exec api python -m app.users ...),
-so it uses the same user database.
+Run it on the machine where the API runs (in Docker: docker compose exec api
+python -m app.users ...), so it uses the same user database.
 """
 from __future__ import annotations
 import argparse
 import getpass
 import sys
+from pathlib import Path
 
-from app import auth
+# `config` lives in the repository root, which is not on the path when run from backend/.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+
+from app import auth  # noqa: E402
 
 
 def _ask_password() -> str:

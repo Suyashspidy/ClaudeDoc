@@ -95,9 +95,13 @@ class StatusResponse(BaseModel):
     error: Optional[str] = None
 
 
+MAX_USERNAME_LENGTH = 100
+MAX_PASSWORD_LENGTH = 1000
+
+
 class LoginRequest(BaseModel):
-    username: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=1, max_length=1000)
+    username: str = Field(min_length=1, max_length=MAX_USERNAME_LENGTH)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
 class LoginResponse(BaseModel):

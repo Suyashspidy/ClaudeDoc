@@ -50,9 +50,15 @@ async def upload_document(file: UploadFile = File(...), user: str = Depends(curr
                 raise HTTPException(status_code=413, detail="File exceeds maximum allowed size.")
             out.write(chunk)
 
-    record_job(job_id, user)  # before dispatch: in eager mode the task runs right here
-    # Dispatch async Celery task
-    process_document.apply_async(args=[job_id, str(upload_path)], task_id=job_id)
+    # The caller never sees this job ID if anything below fails, so nothing may be left behind.
+    try:
+        record_job(job_id, user)  # before dispatch: in eager mode the task runs right here
+        process_document.apply_async(args=[job_id, str(upload_path)], task_id=job_id)
+    except Exception:
+        upload_path.unlink(missing_ok=True)
+        shutil.rmtree(settings.report_dir / job_id, ignore_errors=True)
+        forget_job(job_id)
+        raise
 
     return UploadResponse(
         job_id=job_id,
@@ -171,15 +177,9 @@ def delete_blank_pages(job_id: uuid.UUID, request: DeleteBlankPagesRequest,
 async def delete_job(job_id: uuid.UUID, user: str = Depends(current_user)) -> dict:
     require_job_owner(job_id, user)
     job_id = str(job_id)
-    job_dir = settings.report_dir / job_id
-    upload_files = list(settings.upload_dir.glob(f"{job_id}.*"))
-
-    if not job_dir.exists() and not upload_files:
-        raise HTTPException(status_code=404, detail="Job not found.")
-
-    if job_dir.exists():
-        shutil.rmtree(job_dir)
-    for f in upload_files:
+    # Files first, ownership last: if this stops halfway, the owner can simply delete again.
+    shutil.rmtree(settings.report_dir / job_id, ignore_errors=True)
+    for f in settings.upload_dir.glob(f"{job_id}.*"):
         f.unlink(missing_ok=True)
     forget_job(job_id)
 

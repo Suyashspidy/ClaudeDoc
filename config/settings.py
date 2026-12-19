@@ -1,6 +1,9 @@
 """Central configuration for all detection thresholds and application settings."""
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
@@ -29,7 +32,9 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 200
 
     # Login (backend/app/auth.py). Accounts: python -m app.users add <name>
-    user_db_path: Path = Path("users/users.db")   # users and who owns each job
+    # Users and who owns each job. A relative path counts from the repository root, so
+    # the API and the account command find the same file wherever they are started.
+    user_db_path: Path = ROOT / "users" / "users.db"
     auth_secret_key: str = ""        # signs login tokens; blank = made once, kept next to user_db_path
     token_lifetime_hours: int = 12
     min_password_length: int = 10
@@ -85,6 +90,11 @@ class Settings(BaseSettings):
     thumbnail_width: int = 400
     thumbnail_height: int = 566
     report_dpi: int = 150
+
+    @field_validator("user_db_path")
+    @classmethod
+    def _from_root(cls, path: Path) -> Path:
+        return path if path.is_absolute() else ROOT / path
 
     class Config:
         env_file = ".env"
