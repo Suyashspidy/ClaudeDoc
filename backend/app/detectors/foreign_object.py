@@ -1,7 +1,7 @@
 """Foreign object detector — uses YOLOv8 + SAM to detect objects blocking page content."""
 from __future__ import annotations
 import logging
-from typing import List, Optional
+from typing import Any, List, Optional
 import numpy as np
 import cv2
 
@@ -29,7 +29,7 @@ class ForeignObjectDetector(BaseDetector):
 
     def __init__(self) -> None:
         super().__init__("foreign_object")
-        self._yolo = None
+        self._yolo: Any = None  # a YOLO model once loaded; ultralytics is optional
         self._sam_predictor = None
         self._models_loaded = False
 

@@ -14,6 +14,7 @@ import os
 import secrets
 import sqlite3
 import time
+import uuid
 from contextlib import closing
 from pathlib import Path
 
@@ -252,7 +253,7 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bea
     return user
 
 
-def require_job_owner(job_id: str, user: str) -> None:
+def require_job_owner(job_id: uuid.UUID | str, user: str) -> None:
     """Someone else's job gets the same 404 as a missing one, so job IDs cannot be probed."""
     if job_owner(str(job_id)) != user:
         raise HTTPException(status_code=404, detail="Job not found.")

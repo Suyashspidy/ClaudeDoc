@@ -142,7 +142,7 @@ class ScannerArtifactDetector(BaseDetector):
         Only vertical lines are considered: scanner glass dirt creates vertical streaks
         as pages move through the scanner. Horizontal lines are book content (text rows).
         """
-        buckets: Dict[Tuple[str, int], List[Tuple[int, LineCandidate]]] = defaultdict(list)
+        buckets: Dict[Tuple[str, int], List[Tuple[int, LineCandidate, np.ndarray]]] = defaultdict(list)
         tol = settings.artifact_position_tolerance_px
 
         for page_num, candidates in self._page_lines.items():

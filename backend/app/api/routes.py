@@ -81,23 +81,23 @@ async def upload_document(file: UploadFile = File(...), user: str = Depends(curr
 @router.get("/status/{job_id}", response_model=StatusResponse, summary="Get job processing status")
 async def get_status(job_id: uuid.UUID, user: str = Depends(current_user)) -> StatusResponse:
     require_job_owner(job_id, user)
-    job_id = str(job_id)
+    job = str(job_id)
     from celery.result import AsyncResult
-    result = AsyncResult(job_id)
+    result = AsyncResult(job)
 
     if result.state == "PENDING":
-        return StatusResponse(job_id=job_id, status=JobStatus.pending, progress=0, message="Waiting in queue…")
+        return StatusResponse(job_id=job, status=JobStatus.pending, progress=0, message="Waiting in queue…")
     if result.state == "PROGRESS":
         meta = result.info or {}
-        return StatusResponse(job_id=job_id, status=JobStatus.processing, progress=meta.get("progress", 0), message=meta.get("message", "Processing…"))
+        return StatusResponse(job_id=job, status=JobStatus.processing, progress=meta.get("progress", 0), message=meta.get("message", "Processing…"))
     if result.state == "SUCCESS":
-        return StatusResponse(job_id=job_id, status=JobStatus.completed, progress=100, message="Processing complete.")
+        return StatusResponse(job_id=job, status=JobStatus.completed, progress=100, message="Processing complete.")
     if result.state == "FAILURE":
         # The exception text can hold file paths; it is in the server log, not in the response.
-        return StatusResponse(job_id=job_id, status=JobStatus.failed, progress=0, message="Processing failed.",
+        return StatusResponse(job_id=job, status=JobStatus.failed, progress=0, message="Processing failed.",
                               error="The document could not be processed. The server log has the details.")
 
-    return StatusResponse(job_id=job_id, status=JobStatus.processing, progress=0, message=result.state)
+    return StatusResponse(job_id=job, status=JobStatus.processing, progress=0, message=result.state)
 
 
 @router.get("/report/{job_id}", summary="Get the full JSON QA report")
@@ -188,11 +188,11 @@ def delete_blank_pages(job_id: uuid.UUID, request: DeleteBlankPagesRequest,
 @router.delete("/job/{job_id}", summary="Delete a job and its files")
 async def delete_job(job_id: uuid.UUID, user: str = Depends(current_user)) -> dict:
     require_job_owner(job_id, user)
-    job_id = str(job_id)
+    job = str(job_id)
     # Files first, ownership last: if this stops halfway, the owner can simply delete again.
-    shutil.rmtree(settings.report_dir / job_id, ignore_errors=True)
-    for f in settings.upload_dir.glob(f"{job_id}.*"):
+    shutil.rmtree(settings.report_dir / job, ignore_errors=True)
+    for f in settings.upload_dir.glob(f"{job}.*"):
         f.unlink(missing_ok=True)
-    forget_job(job_id)
+    forget_job(job)
 
-    return {"job_id": job_id, "deleted": True}
+    return {"job_id": job, "deleted": True}

@@ -53,6 +53,7 @@ class DocumentQAPipeline:
         _progress(2, "Loading document…")
 
         suffix = file_path.suffix.lower()
+        processor: PDFProcessor | ImageProcessor
         if suffix == ".pdf":
             processor = PDFProcessor(dpi=settings.report_dpi)
             metadata = processor.get_metadata(file_path)

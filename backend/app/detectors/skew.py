@@ -36,7 +36,7 @@ class SkewDetector(BaseDetector):
     def _sharpness(strokes: np.ndarray, angle: float) -> float:
         h, w = strokes.shape
         side = int(np.hypot(h, w))
-        m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+        m = np.asarray(cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0), dtype=np.float64)
         m[:, 2] += ((side - w) / 2, (side - h) / 2)
         rows = cv2.warpAffine(strokes, m, (side, side)).sum(axis=1)
         return float(np.square(np.diff(rows)).sum())

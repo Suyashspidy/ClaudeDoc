@@ -42,7 +42,6 @@ jobs:
         run: |
           pip install mypy
           mypy backend/app --ignore-missing-imports --no-strict-optional
-        continue-on-error: true
 
       - name: Run unit tests
         env:
